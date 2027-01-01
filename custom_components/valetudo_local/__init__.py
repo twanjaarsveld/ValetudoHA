@@ -7,6 +7,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_URL, CONF_USERNAME, CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 
@@ -14,6 +15,8 @@ from .const import DOMAIN
 
 from .api import ApiError, AuthenticationError, Client
 from .coordinator import RobotCoordinator
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 PLATFORMS = [Platform.VACUUM, Platform.SENSOR, Platform.SELECT, Platform.BINARY_SENSOR, Platform.BUTTON, Platform.UPDATE, Platform.IMAGE]
 
