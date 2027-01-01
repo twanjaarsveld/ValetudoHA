@@ -19,6 +19,9 @@ from valetudo_local.discovery import adapter_networks, validated_network, scan
 from valetudo_local.updater import Updater, READY, CURRENT, APPLY, DOWNLOADING, IDLE, ERROR, updater_snapshot
 
 
+from valetudo_local.update_schedule import UpdateCheckSchedule, interval_choice, eligible_for_check
+
+
 class MockRobot:
     def __init__(self, number, auth=False):
         self.uid = f"TestRobot{number}"
@@ -158,6 +161,25 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([body["action"] for p,body in r.actions], ["check", "download", "apply"])
         self.assertTrue(all(not robot.actions for robot in self.robots if robot != r))
 
+    async def test_automatic_check_only_never_downloads_or_applies(self):
+        r = self.robots[0]
+        client = Client(self.session, r.url)
+        up = Updater(client, r.uid.lower())
+        schedule = UpdateCheckSchedule()
+        data = state_values(await client.attributes())
+        data["updater"] = await up.state()
+        self.assertTrue(schedule.due("weekly", 1000))
+        self.assertTrue(eligible_for_check(data))
+        result = await up.check()
+        schedule.succeeded(1000)
+        self.assertEqual(result["state"], READY)
+        self.assertEqual(r.actions, [("updater", {"action": "check"})])
+        self.assertNotEqual(r.release, r.target)
+        self.assertFalse(schedule.due("weekly", 1001))
+        data["updater"] = result
+        self.assertFalse(eligible_for_check(data))
+        self.assertTrue(all(not robot.actions for robot in self.robots[1:]))
+
     async def test_update_blocked_away_from_dock(self):
         r = self.robots[3]
         r.state = READY
@@ -181,6 +203,49 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ApiError):
             await up.check()
         self.assertEqual(r.actions, [])
+
+
+class ScheduleTests(unittest.TestCase):
+    def test_intervals_and_default(self):
+        for choice, seconds in (("hourly", 3600), ("daily", 86400), ("weekly", 604800)):
+            s = UpdateCheckSchedule()
+            self.assertTrue(s.due(choice, 1000))
+            s.succeeded(1000)
+            self.assertFalse(s.due(choice, 1000 + seconds - 1))
+            self.assertTrue(s.due(choice, 1000 + seconds))
+        self.assertEqual(interval_choice(None), "weekly")
+        self.assertEqual(interval_choice("invalid"), "weekly")
+        self.assertFalse(UpdateCheckSchedule().due("off", 1000))
+
+    def test_persistent_last_check(self):
+        s = UpdateCheckSchedule()
+        s.restore({"last_checked": 1000})
+        self.assertFalse(s.due("weekly", 1001))
+        self.assertTrue(s.due("weekly", 605800))
+        self.assertTrue(s.due("weekly", 900))
+        for value in (None, float("nan"), -1, "bad", True):
+            invalid = UpdateCheckSchedule()
+            invalid.restore({"last_checked": value})
+            self.assertIsNone(invalid.last_checked)
+
+    def test_retry_after_failure(self):
+        s = UpdateCheckSchedule()
+        s.failed(1000)
+        self.assertFalse(s.due("hourly", 2799))
+        self.assertTrue(s.due("hourly", 2800))
+        s.succeeded(2800)
+        self.assertFalse(s.due("hourly", 2801))
+        self.assertTrue(s.due("hourly", 6400))
+
+    def test_eligible_only_when_docked_and_idle(self):
+        for state in (IDLE, ERROR, CURRENT):
+            self.assertTrue(eligible_for_check({"status": "docked", "updater": {"state": state, "busy": False}}))
+            self.assertFalse(eligible_for_check({"status": "docked", "updater": {"state": state, "busy": True}}))
+            self.assertFalse(eligible_for_check({"status": "cleaning", "updater": {"state": state, "busy": False}}))
+        for state in (READY, APPLY, DOWNLOADING, "disabled", "unknown"):
+            self.assertFalse(eligible_for_check({"status": "docked", "updater": {"state": state, "busy": False}}))
+        self.assertFalse(eligible_for_check(None))
+        self.assertFalse(eligible_for_check({"status": "docked"}))
 
 
 class UtilityTests(unittest.TestCase):

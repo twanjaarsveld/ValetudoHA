@@ -2,16 +2,20 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import logging
-from time import monotonic
+from time import monotonic, time
 
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import ApiError, AuthenticationError, Client, RobotInfo, consumable_values, state_values
 from .updater import Updater, updater_snapshot
-from .const import CAP_BASE, CONSUMABLES, PRESETS, SCAN_SECONDS, SEGMENTS
+from .update_schedule import (
+    CONF_UPDATE_INTERVAL, UpdateCheckSchedule, interval_choice, eligible_for_check,
+)
+from .const import DOMAIN, CAP_BASE, CONSUMABLES, PRESETS, SCAN_SECONDS, SEGMENTS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -28,6 +32,56 @@ class RobotCoordinator(DataUpdateCoordinator):
         self.updater = Updater(client, info.system_id)
         self.updating = False
         self._running_version = info.version
+        self._entry = entry
+        self.schedule = UpdateCheckSchedule()
+        self._schedule_store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.update_check")
+
+    @property
+    def check_interval(self):
+        return interval_choice(self._entry.options.get(CONF_UPDATE_INTERVAL))
+
+    @property
+    def last_checked(self):
+        if self.schedule.last_checked is None:
+            return None
+        return datetime.fromtimestamp(self.schedule.last_checked, timezone.utc).isoformat()
+
+    async def async_load_schedule(self):
+        try:
+            self.schedule.restore(await self._schedule_store.async_load())
+        except (OSError, HomeAssistantError):
+            _LOGGER.warning("Could not load update check schedule for %s", self.info.name)
+
+    async def _record_update_check(self):
+        self.schedule.succeeded(time())
+        try:
+            await self._schedule_store.async_save({"last_checked": self.schedule.last_checked})
+        except (OSError, HomeAssistantError):
+            _LOGGER.warning("Could not save update check schedule for %s", self.info.name)
+
+    async def async_automatic_update_check(self):
+        if (not self.schedule.due(self.check_interval, time())
+                or not self.last_update_success or self.updating
+                or self._command_lock.locked() or not eligible_for_check(self.data)):
+            return
+        try:
+            await self.check_update()
+        except HomeAssistantError as exc:
+            self.schedule.failed(time())
+            _LOGGER.debug("Automatic update check for %s deferred: %s", self.info.name, exc)
+
+    async def async_automatic_update_loop(self):
+        # The config entry owns this task and cancels it on unload.
+        await asyncio.sleep(30)
+        while True:
+            try:
+                await self.async_automatic_update_check()
+            except Exception:
+                # A failed check must not stop subsequent scheduled checks.
+                self.schedule.failed(time())
+                _LOGGER.exception("Unexpected automatic update check failure for %s", self.info.name)
+            await asyncio.sleep(300)
+
 
     async def _async_update_data(self):
         try:
@@ -96,6 +150,7 @@ class RobotCoordinator(DataUpdateCoordinator):
         try:
             async with self._command_lock:
                 await self.updater.check()
+                await self._record_update_check()
         except ApiError as exc:
             raise HomeAssistantError(str(exc)) from exc
         finally:

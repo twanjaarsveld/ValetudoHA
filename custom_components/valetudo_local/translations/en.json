@@ -64,5 +64,16 @@
       "reauth_successful": "Authentication updated.",
       "scan_complete": "Found {count} new Valetudo robots. Return to Devices & services and add them from the Discovered section."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Automatic update checks",
+        "description": "The robot checks for compatible Valetudo releases when docked and available. Installation is always manual. Select Manual only to keep the robot offline.",
+        "data": {
+          "update_check_interval": "Check for updates"
+        }
+      }
+    }
   }
 }

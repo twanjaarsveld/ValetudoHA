@@ -1,4 +1,4 @@
-"""Manual update check; no unsolicited Internet access."""
+"""Manual check in addition to the configurable automatic schedule."""
 from homeassistant.components.button import ButtonEntity
 from homeassistant.helpers.entity import EntityCategory
 

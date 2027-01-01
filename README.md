@@ -1,4 +1,6 @@
-# ValetudoHA · v0.1.0
+# ValetudoHA · v0.1.1
+
+![ValetudoHA icon](custom_components/valetudo_local/brand/icon.png)
 
 A custom Home Assistant integration that uses the robot's local Valetudo HTTP v2 API. No MQTT broker, robot token, cloud account, separate proxy or add-on is required.
 
@@ -56,6 +58,12 @@ The room ID/name dictionary is exposed as the vacuum entity's `rooms` attribute.
 
 ## Update from Home Assistant
 
+ValetudoHA automatically checks for compatible releases **weekly by default** for each robot. It checks initially after setup if due, and then checks at the configured interval whenever the robot is docked, online and the updater is idle. Existing offered releases remain available for your approval. Successful check times are saved across Home Assistant restarts. Failed checks are retried after a short cooldown.
+
+To change or disable automatic checks, open **Settings → Devices & services → ValetudoHA → Configure** on the individual robot's integration entry and choose **Every hour**, **Every day**, **Every week** or **Manual only**. Manual checks remain available at any time subject to the updater's safety constraints. Automatic checks never download or install updates.
+
+### Install a release
+
 1. Return the robot to its charging dock.
 2. Open the robot's HA device page and press **Check for Valetudo updates**.
 3. If the robot's own updater finds a compatible release, the native **Valetudo update** entity reports it in Home Assistant's update UI.
@@ -63,7 +71,7 @@ The room ID/name dictionary is exposed as the vacuum entity's `rooms` attribute.
 
 **This updates the Valetudo software only**, not the underlying vendor firmware. The installed Valetudo update provider is preserved. No firmware download URLs or binaries are supplied by this integration; Valetudo handles selection and verification. No automatic installation, flashing, SSH, or firmware modification. Keep the robot docked and powered, and do not interrupt an update. Back up your robot separately; the integration cannot make robot backups.
 
-Update checks are explicit by default (preserves Valetudo's offline behavior). A HA automation can press the check button on a schedule if desired; the robot needs Internet access to GitHub for its own update check/download, and a working built-in updater. If the updater is disabled, unsupported, or reports an error, the integration cannot enable or bypass it. If an install cannot be verified after restarting, inspect the robot's webpage before retrying.
+The robot needs Internet access to GitHub for its own update check/download, and a working built-in updater. Choose Manual only if you prefer no scheduled Internet checks. If the updater is disabled, unsupported, or reports an error, the integration cannot enable or bypass it. If an install cannot be verified after restarting, inspect the robot's webpage before retrying.
 
 ## MQTT migration
 
@@ -71,6 +79,7 @@ This integration is independent of MQTT. Keep MQTT enabled until you confirm the
 
 ## Technical notes and limits
 
+- The bundled ValetudoHA icon is displayed by Home Assistant 2026.3 or later; older versions and some HACS listing views may show a generic placeholder.
 - Designed for HA 2025.10 or later using current config flow and entity APIs; actual HA runtime and physical robot testing are still required.
 - Compatible Valetudo v2 robots are identified using `/api/v2/valetudo`, `/api/v2/robot` and reported capabilities. Current attributes and updater state are polled every 15 seconds; optional maintenance, presets and segments every 60 seconds. No MQTT or map download on each poll.
 - The robot identity is checked before any write, to avoid sending commands to a reassigned IP.

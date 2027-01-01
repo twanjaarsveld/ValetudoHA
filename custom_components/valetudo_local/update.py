@@ -65,7 +65,9 @@ class ValetudoUpdate(RobotEntity, UpdateEntity):
     @property
     def extra_state_attributes(self):
         return {"updater_status": self.updater.get("state"), "updater_error": self.updater.get("error"),
-                "updater_message": self.updater.get("message")}
+                "updater_message": self.updater.get("message"),
+                "automatic_check_interval": self.coordinator.check_interval,
+                "last_checked": self.coordinator.last_checked}
 
     def version_is_newer(self, latest_version, installed_version):
         # The robot's updater decides compatibility, including nightly commit ids.
