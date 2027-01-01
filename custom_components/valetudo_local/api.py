@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -9,6 +10,8 @@ from urllib.parse import urlsplit
 import aiohttp
 
 from .const import BASIC, CAP_BASE
+
+MAX_MAP_BYTES = 12 * 1024 * 1024
 
 
 class ApiError(Exception):
@@ -90,7 +93,6 @@ class Client:
                 if write:
                     return None
                 if max_bytes is not None:
-                    import json
                     raw = bytearray()
                     async for chunk in response.content.iter_chunked(64 * 1024):
                         raw.extend(chunk)
@@ -145,18 +147,89 @@ class Client:
 
     async def map_data(self, expected: str) -> dict:
         await self.verify(expected)
-        data = await self.request("/robot/state/map", max_bytes=12 * 1024 * 1024)
+        data = await self.request("/robot/state/map", max_bytes=MAX_MAP_BYTES)
         if not isinstance(data, dict):
             raise ApiError("Valetudo did not return a map")
         # Prevent a reassigned address from leaking another robot's map.
         await self.verify(expected)
         return data
 
+    async def map_updates(self, expected: str):
+        """Read the robot's live MapUpdated SSE events over one connection.
+
+        Verify identity on both sides of connection establishment just as for
+        REST map requests. Close the response when the consumer is cancelled.
+        """
+        await self.verify(expected)
+        timeout = aiohttp.ClientTimeout(total=None, connect=self.timeout.total,
+                                        sock_connect=self.timeout.total, sock_read=20)
+        try:
+            async with self.session.get(
+                self.url + "/api/v2/robot/state/map/sse",
+                auth=self.auth, headers={"Accept": "text/event-stream"},
+                timeout=timeout, allow_redirects=False,
+            ) as response:
+                if response.status in (401, 403):
+                    raise AuthenticationError("Valetudo authentication required")
+                if response.status != 200 or response.content_type != "text/event-stream":
+                    raise ApiError("Valetudo map stream is unavailable")
+                await self.verify(expected)
+                async for data in _map_events(response.content.iter_chunked(64 * 1024)):
+                    yield data
+        except (aiohttp.ClientError, TimeoutError, ValueError, UnicodeError) as exc:
+            raise ApiError("Unable to read the Valetudo map stream") from exc
+
     async def command(self, expected: str, capability: str,
                       data: dict, suffix: str = "") -> None:
         # A stale DHCP lease must never cause a command on the wrong robot.
         await self.verify(expected)
         await self.request(CAP_BASE + capability + suffix, payload=data, write=True)
+
+
+async def _map_events(chunks):
+    """Parse Valetudo SSE without aiohttp's 128 KiB line-buffer limit.
+
+    Large compressed-map JSON arrives on a single data line. Bound both
+    partial lines and complete events, support CRLF and multi-line data,
+    and ignore keepalive comments and events unrelated to map updates.
+    """
+    pending = bytearray()
+    event = b""
+    parts = []
+    size = 0
+    scan_from = 0
+    async for chunk in chunks:
+        pending.extend(chunk)
+        consumed = 0
+        while (end := pending.find(b"\n", scan_from)) != -1:
+            line = bytes(pending[consumed:end]).rstrip(b"\r")
+            consumed = end + 1
+            scan_from = consumed
+            if len(line) > MAX_MAP_BYTES + 16:
+                raise ApiError("Map stream line too large")
+            if not line:
+                if event == b"MapUpdated" and parts:
+                    try:
+                        data = json.loads(b"\n".join(parts))
+                    except (ValueError, UnicodeError) as exc:
+                        raise ApiError("Invalid map stream data") from exc
+                    if isinstance(data, dict):
+                        yield data
+                event, parts, size = b"", [], 0
+            elif line.startswith(b"event:"):
+                event = line[6:].lstrip(b" ")
+            elif line.startswith(b"data:"):
+                part = line[5:].lstrip(b" ")
+                size += len(part) + 1
+                if size > MAX_MAP_BYTES or len(parts) >= 4096:
+                    raise ApiError("Map stream event too large")
+                parts.append(part)
+        # Keep the partial line and remember how far we already searched.
+        if consumed:
+            del pending[:consumed]
+        scan_from = len(pending)
+        if len(pending) > MAX_MAP_BYTES + 16:
+            raise ApiError("Map stream line too large")
 
 
 def state_values(attributes: list[dict]) -> dict:

@@ -22,8 +22,8 @@
   "integration_type": "device",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/twanjaarsveld/ValetudoHA/issues",
-  "requirements": [],
-  "version": "0.1.6",
+  "requirements": ["asyncssh>=2.21.1,<3"],
+  "version": "0.1.7",
   "zeroconf": [
     "_valetudo._tcp.local."
   ]

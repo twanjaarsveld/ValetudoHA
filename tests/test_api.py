@@ -1,5 +1,6 @@
 """Regression tests against four isolated in-process HTTP robots (no HA required)."""
 import asyncio
+from contextlib import aclosing
 import importlib
 import io
 import json
@@ -22,7 +23,8 @@ from valetudo_local.discovery import adapter_networks, validated_network, scan
 from valetudo_local.updater import Updater, READY, CURRENT, APPLY, DOWNLOADING, IDLE, ERROR, updater_snapshot
 
 
-from valetudo_local.map_image import map_refresh_interval, render_map
+from valetudo_local.map_image import MAX_OUTPUT, MapRenderer, map_refresh_interval, render_map
+from valetudo_local.map_feed import MapFeed, extract_positions
 from valetudo_local.update_schedule import UpdateCheckSchedule, interval_choice, eligible_for_check
 
 
@@ -56,6 +58,7 @@ class MockRobot:
         self.actions = []
         self.runner = None
         self.map_entities = MAP["entities"]
+        self.sse_requests = 0
 
     async def serve(self):
         app = web.Application()
@@ -90,6 +93,19 @@ class MockRobot:
                 ])
             if p == "robot/state/map":
                 return web.json_response({**MAP, "entities": self.map_entities, "metaData": {**MAP["metaData"], "robot": self.uid}})
+            if p == "robot/state/map/sse":
+                self.sse_requests += 1
+                response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+                await response.prepare(request)
+                await response.write(b": sse-keep-alive\n")
+                # A line larger than aiohttp's normal line-read buffer, fragmented.
+                first = {**MAP, "metaData": {"robot": self.uid, "large": "a" * 150_000}}
+                second = {**MAP, "entities": self.map_entities, "metaData": {"robot": self.uid}}
+                for frame in (first, second):
+                    data = ("event: MapUpdated\r\ndata: " + json.dumps(frame) + "\r\n\r\n").encode()
+                    for i in range(0, len(data), 4000):
+                        await response.write(data[i:i+4000])
+                return response
             if p == "updater/state":
                 state = {"__class": self.state, "busy": False, "metaData": {}}
                 if self.state in (READY, APPLY, DOWNLOADING):
@@ -202,6 +218,29 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await Client(self.session, self.robots[0].url).map_data(
             self.robots[0].uid.lower()))["entities"], MAP["entities"])
 
+    async def test_sse_stream_large_frames_and_robot_isolation(self):
+        r = self.robots[2]
+        r.auth = True
+        r.map_entities = [{"__class": "PointMapEntity", "type": "robot_position",
+                           "points": [185, 115], "metaData": {"angle": 45}}]
+        client = Client(self.session, r.url, "test", "secret")
+        async with aclosing(client.map_updates(r.uid.lower())) as stream:
+            first = await asyncio.wait_for(anext(stream), 3)
+            second = await asyncio.wait_for(anext(stream), 3)
+            self.assertEqual(len(first["metaData"]["large"]), 150_000)
+            self.assertEqual(first["metaData"]["robot"], r.uid)
+            self.assertEqual(extract_positions(second)["robot_position"].attributes,
+                             {"x": 185, "y": 115, "angle": 45})
+        self.assertEqual(r.sse_requests, 1)
+        self.assertEqual(sum(other.sse_requests for other in self.robots if other is not r), 0)
+        async with aclosing(client.map_updates("wrong_robot")) as stream:
+            with self.assertRaises(ApiError):
+                await anext(stream)
+        self.assertEqual(r.sse_requests, 1)
+        async with aclosing(Client(self.session, r.url).map_updates(r.uid.lower())) as stream:
+            with self.assertRaises(AuthenticationError):
+                await anext(stream)
+
     async def test_basic_auth(self):
         r = self.robots[0]
         r.auth = True
@@ -309,11 +348,11 @@ class ScheduleTests(unittest.TestCase):
 class UtilityTests(unittest.TestCase):
     def test_live_map_refresh_intervals(self):
         for status in ("cleaning", "returning", "manual_control", "idle", "paused"):
-            self.assertEqual(map_refresh_interval(status), 3)
+            self.assertEqual(map_refresh_interval(status), 2)
         self.assertEqual(map_refresh_interval("docked"), 10)
         self.assertEqual(map_refresh_interval("cleaning", online=False), 15)
         self.assertEqual(map_refresh_interval("cleaning", installing=True), 15)
-        self.assertEqual(map_refresh_interval("cleaning", has_image=False), 15)
+        self.assertEqual(map_refresh_interval("cleaning", has_image=False), 5)
 
     def test_map_bounds_and_metadata(self):
         with self.assertRaises(ValueError):
@@ -322,7 +361,9 @@ class UtilityTests(unittest.TestCase):
             render_map({**MAP, "layers": []})
         im = Image.open(io.BytesIO(render_map(MAP)))
         self.assertEqual(json.loads(im.info["ValetudoMap"]), MAP)
-        self.assertLessEqual(max(im.size), 1200)
+        self.assertLessEqual(max(im.size), MAX_OUTPUT)
+        self.assertEqual(im.mode, "RGBA")
+        self.assertEqual(im.getpixel((0, 0))[3], 0)
 
     def test_normalize(self):
         self.assertEqual(normalize_url("192.168.1.2:80"), "http://192.168.1.2")

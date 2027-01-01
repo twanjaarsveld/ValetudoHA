@@ -15,6 +15,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
+from .voice_http import register_voice_views
 from .card_resources import CARD_PATH, CARD_URL, ROBOT_ICON_PATH, async_ensure_card_resource
 
 from .api import ApiError, AuthenticationError, Client
@@ -30,7 +31,9 @@ PLATFORMS = [Platform.VACUUM, Platform.SENSOR, Platform.SELECT, Platform.BINARY_
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Serve the bundled Lovelace card and load it without extra resources."""
     integration_path = Path(__file__).parent
+    register_voice_views(hass)
     await hass.http.async_register_static_paths([
+        StaticPathConfig("/valetudoha/voice-manager.js", str(integration_path / "frontend" / "voice-manager.js"), False),
         StaticPathConfig(CARD_PATH, str(integration_path / "frontend" / "valetudoha-card.js"), False),
         StaticPathConfig(ROBOT_ICON_PATH, str(integration_path / "brand" / "dark_icon.png"), True),
     ])
@@ -77,3 +80,4 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.update_check").async_remove()
+    await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.ssh_audio", private=True).async_remove()

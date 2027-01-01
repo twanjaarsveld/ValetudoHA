@@ -12,7 +12,19 @@ test("fleet card renders and operates in desktop and phone layouts", async () =>
     page.on("pageerror",error=>errors.push(error.message));
     await page.route("https://ha.test/**",async route=>{
       const url=new URL(route.request().url());
-      if(url.pathname==="/valetudoha/robot.png") {
+      if(url.pathname==="/valetudoha/voice-manager.js") {
+        await route.fulfill({path:path.join(__dirname,"../custom_components/valetudo_local/frontend/voice-manager.js"),contentType:"text/javascript"});
+      } else if(url.pathname.startsWith("/api/valetudoha/voice/")) {
+        const action=url.pathname.split('/').pop();
+        const request=route.request();
+        const result={ssh_status:{configured:false},ssh_probe:{public_key:"test-host",fingerprint:"SHA256:test"},ssh_save:{configured:true,fingerprint:"SHA256:test"},sounds:{sounds:["start.wav","charging.wav"]},play:{message:"Audio playback finished"}}[action];
+        if(action==="ssh_save") {
+          assert.equal(url.searchParams.get("entity_id"),"vacuum.s5_1");
+          assert.equal(request.postDataJSON().private_key,"test-key\n");
+          assert.equal(request.postDataJSON().host_key,"test-host");
+        }
+        await route.fulfill({contentType:"application/json",body:JSON.stringify(result||{message:"OK"})});
+      } else if(url.pathname==="/valetudoha/robot.png") {
         await route.fulfill({path:path.join(__dirname,"../custom_components/valetudo_local/brand/dark_icon.png"),contentType:"image/png"});
       } else if(url.pathname.startsWith("/api/image_proxy/")) {
         // A tiny valid image to exercise loading and refreshing without HA.
@@ -25,13 +37,14 @@ test("fleet card renders and operates in desktop and phone layouts", async () =>
     await page.addScriptTag({path:path.join(__dirname,"../custom_components/valetudo_local/frontend/valetudoha-card.js")});
     await page.evaluate(()=>{
       window.calls=[];
-      window.hass={states:{},entities:{},callService:async(...args)=>window.calls.push(args)};
+      window.hass={states:{},entities:{},user:{is_admin:true},fetchWithAuth:(url,opts)=>fetch(url,opts),callService:async(...args)=>window.calls.push(args)};
       for(let i=1;i<=4;i++) {
         const name="Roborock S5 "+i;
         const id="vacuum.s5_"+i;
         const image="image.s5_"+i+"_map";
         const state=i===2?"cleaning":i===4?"unavailable":"docked";
         window.hass.states[id]={state,attributes:{friendly_name:name,status:state,valetudoha:true,valetudoha_battery:100-i*3,valetudoha_map:image}};
+        if(i===1)Object.assign(window.hass.states[id].attributes,{valetudoha_voice_supported:true,valetudoha_ssh_supported:true,valetudoha_voice_status:{language:"va",status:"idle"}});
         window.hass.states[image]={state:"2027-01-01T10:00:00+00:00",attributes:{access_token:"test"}};
       }
       window.hass.states["vacuum.legacy_mqtt"]={state:"docked",attributes:{friendly_name:"Legacy MQTT"}};
@@ -70,6 +83,19 @@ test("fleet card renders and operates in desktop and phone layouts", async () =>
     await card.locator("dialog").getByRole("button",{name:"Start all",exact:true}).click();
     calls=await page.evaluate(()=>window.calls);
     assert.deepEqual(calls.slice(1).map(x=>x[3].entity_id).sort(),["vacuum.s5_1","vacuum.s5_3"]);
+    await card.getByRole("button",{name:"Voice & sounds",exact:true}).click();
+    const voice=card.locator(".voice-manager");
+    await voice.getByText("SSH key settings",{exact:true}).click();
+    await voice.getByLabel("Private SSH key file").setInputFiles({name:"robot.id_rsa",mimeType:"text/plain",buffer:Buffer.from("test-key\n")});
+    await voice.getByRole("button",{name:"Read robot host fingerprint",exact:true}).click();
+    await voice.getByText("SHA256:test",{exact:true}).waitFor();
+    await voice.getByLabel("I verified this host fingerprint").check();
+    await voice.getByRole("button",{name:"Test & save key",exact:true}).click();
+    await voice.getByText("SSH connected · SHA256:test",{exact:true}).waitFor();
+    await voice.getByRole("button",{name:"Load sounds from robot",exact:true}).click();
+    await voice.getByRole("combobox",{name:"Robot sound",exact:true}).selectOption("start.wav");
+    await voice.getByRole("button",{name:"Close",exact:true}).click();
+    await voice.waitFor({state:"detached"});
     await page.setViewportSize({width:390,height:844});
     const layout=await card.locator("dialog").evaluate(node=>({scroll:node.scrollWidth,client:node.clientWidth,visible:node.open}));
     assert.equal(layout.visible,true);

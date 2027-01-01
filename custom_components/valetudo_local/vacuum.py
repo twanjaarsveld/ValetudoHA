@@ -5,6 +5,7 @@ from homeassistant.helpers import entity_registry as er
 
 from .const import BASIC, DOMAIN, FAN, LOCATE, SEGMENTS
 from .entity import RobotEntity
+from .voice import voice_supported, ssh_supported
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -54,6 +55,9 @@ class ValetudoVacuum(RobotEntity, StateVacuumEntity):
             "valetudoha": True,
             "valetudoha_battery": data.get("battery"),
             "valetudoha_map": map_id,
+            "valetudoha_voice_supported": voice_supported(self.coordinator.info),
+            "valetudoha_voice_status": data.get("voice_pack"),
+            "valetudoha_ssh_supported": ssh_supported(self.coordinator.info),
             "rooms": {str(room["id"]): room.get("name") or f"Room {room['id']}"
                       for room in data.get("segments", [])
                       if isinstance(room, dict) and "id" in room}

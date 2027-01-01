@@ -8,10 +8,8 @@ from datetime import datetime, timezone
 from homeassistant.components.image import ImageEntity
 from homeassistant.core import callback
 
-from .api import ApiError
 from .entity import RobotEntity
-from .map_image import map_refresh_interval, render_map
-
+from .map_image import MapRenderer
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -30,11 +28,10 @@ class ValetudoMapImage(RobotEntity, ImageEntity):
         RobotEntity.__init__(self, coordinator, "map")
         self._image: bytes | None = None
         self._last_raw: dict | None = None
-        self._map_lock = asyncio.Lock()
         self._wake = asyncio.Event()
-        self._map_task: asyncio.Task | None = None
+        self._render_task: asyncio.Task | None = None
         self._removed = False
-        self._last_mode = None
+        self._renderer = MapRenderer()
 
     @property
     def available(self):
@@ -49,70 +46,43 @@ class ValetudoMapImage(RobotEntity, ImageEntity):
             return f"{url}&v={updated.timestamp():.6f}"
         return url
 
-    def _mode(self):
-        return (
-            self.coordinator.data.get("status"),
-            self.coordinator.last_update_success,
-            self.coordinator.updating,
-        )
-
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
-        self.async_on_remove(self._cancel_map_task)
-        self._last_mode = self._mode()
-        # A separate, cancellable loop, not gated by the 15-second state poll.
-        self._map_task = self.hass.async_create_background_task(
-            self._map_loop(), f"Valetudo map {self.coordinator.info.system_id}"
+        self.async_on_remove(self._cancel_render_task)
+        self.async_on_remove(self.coordinator.map_feed.async_add_listener(self._map_changed))
+        self._render_task = self.hass.async_create_background_task(
+            self._render_loop(), f"Valetudo map renderer {self.coordinator.info.system_id}"
         )
+        self._map_changed()
 
     @callback
-    def _cancel_map_task(self):
+    def _cancel_render_task(self):
         self._removed = True
-        if self._map_task and not self._map_task.done():
-            self._map_task.cancel()
+        if self._render_task and not self._render_task.done():
+            self._render_task.cancel()
 
     @callback
-    def _handle_coordinator_update(self):
-        super()._handle_coordinator_update()
-        mode = self._mode()
-        if mode != self._last_mode:
-            self._last_mode = mode
-            self._wake.set()
+    def _map_changed(self):
+        self._wake.set()
 
-    async def _map_loop(self):
+    async def _render_loop(self):
+        # Position sensors are independent of this PNG rendering worker.
+        # If several map events arrive during a render, coalesce to the latest.
         while not self._removed:
+            await self._wake.wait()
             self._wake.clear()
-            await self._refresh_map()
-            status, online, installing = self._mode()
-            delay = map_refresh_interval(status, online, installing, self._image is not None)
+            feed = self.coordinator.map_feed
+            raw = feed.raw
+            if not feed.available or raw is None or raw is self._last_raw:
+                continue
             try:
-                await asyncio.wait_for(self._wake.wait(), timeout=delay)
-            except TimeoutError:
-                pass
-
-    async def _refresh_map(self):
-        async with self._map_lock:
-            if (self._removed or self.coordinator.updating
-                    or not self.coordinator.last_update_success):
-                return
-            try:
-                raw = await self.coordinator.client.map_data(self.coordinator.info.system_id)
-                if self._removed or self.coordinator.updating:
-                    return
-                # Avoid re-rendering an unchanged map on every poll.
-                if self._image is not None and raw == self._last_raw:
-                    return
-                image = await self.hass.async_add_executor_job(render_map, raw)
-            except (ApiError, ValueError, OverflowError, TypeError, OSError) as exc:
-                _LOGGER.debug("Map unavailable for robot %s: %s", self.coordinator.info.system_id, type(exc).__name__)
-                self._last_raw = None
-                if self._image is not None:
-                    self._image = None
-                    if not self._removed:
-                        self.async_write_ha_state()
-                return
-            if self._removed or self.coordinator.updating:
-                return
+                image = await self.hass.async_add_executor_job(self._renderer.render, raw)
+            except (ValueError, OverflowError, TypeError, OSError) as exc:
+                _LOGGER.debug("Map frame unavailable for robot %s: %s",
+                              self.coordinator.info.system_id, type(exc).__name__)
+                continue
+            if self._removed or self.coordinator.updating or not self.coordinator.last_update_success:
+                continue
             self._last_raw = raw
             if image != self._image:
                 self._image = image
@@ -123,4 +93,5 @@ class ValetudoMapImage(RobotEntity, ImageEntity):
         return self._image
 
     async def async_update(self):
-        await self._refresh_map()
+        await self.coordinator.map_feed.async_refresh()
+        self._map_changed()

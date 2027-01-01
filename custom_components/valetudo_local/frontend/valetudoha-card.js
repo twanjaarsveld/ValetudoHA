@@ -97,7 +97,7 @@
         if (mapUrl && typeof hass.hassUrl === "function") mapUrl = hass.hassUrl(mapUrl);
         const fan = Array.isArray(a.fan_speed_list) ? a.fan_speed_list.filter(x => typeof x === "string") : [];
         return {id, name: a.friendly_name || id.slice(7).replaceAll("_", " "),
-          state, battery, mapUrl, fan, fanSpeed: a.fan_speed || ""};
+          state, battery, mapUrl, fan, fanSpeed: a.fan_speed || "", voiceSupported: a.valetudoha_voice_supported === true, sshSupported: a.valetudoha_ssh_supported === true};
       }).sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric: true}) || a.id.localeCompare(b.id));
   }
 
@@ -179,13 +179,14 @@
     .detail-info { flex:1; min-width:0; }
     .detail-info .status { font-size:12px; color:var(--muted); margin-top:3px; }
     .detail-head .battery { font-size:13px; }
-    .map { margin:12px 0; height:clamp(124px,24vh,240px); border-radius:11px;
-      display:grid; place-items:center; overflow:hidden; background:var(--secondary-background-color,rgba(127,127,127,.1)); }
+    .map { margin:12px 0; height:clamp(140px,27vh,280px); border-radius:11px;
+      display:grid; place-items:center; overflow:hidden; background:transparent; }
     .map img { width:100%; height:100%; object-fit:contain; min-height:0; display:block; }
     .map .meta { text-align:center; padding:10px; }
     .detail-actions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; margin-top:8px; }
     .detail-actions button { min-width:0; font-size:12px; padding:6px 3px; background:var(--secondary-background-color,rgba(127,127,127,.12)); }
     .detail-actions ha-icon { --mdc-icon-size:17px; }
+    .voice-open { margin-top:8px; width:100%; font-size:12px; color:var(--accent); }
     .fanline { margin-top:8px; display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:12px; color:var(--muted); }
     select { color:var(--primary-text-color); background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:5px 8px; max-width:65%; }
     @media (max-width:570px) {
@@ -195,7 +196,7 @@
       .robot-detail { padding:9px; } .detail-head { gap:5px; } .detail-head .robot { width:28px; height:28px; }
       .detail-head h3 { font-size:13px; }
       .detail-actions { grid-template-columns:1fr 1fr; } .detail-actions button:first-child { grid-column:1/-1; }
-      .map { height:clamp(108px,20vh,170px); } .fanline { display:none; }
+      .map { height:clamp(120px,22vh,210px); } .fanline { display:none; }
     }
     @media (max-width:350px) { .details { grid-template-columns:1fr; } }
   `;
@@ -239,7 +240,7 @@
     }
     getCardSize() { return Math.max(2, 1 + Math.ceil(this._robots.length / (this._config?.columns || 2))); }
     getGridOptions() { return {columns:12, min_columns:6, rows:"auto"}; }
-    disconnectedCallback() { if (this._dialog?.open) this._dialog.close(); }
+    disconnectedCallback() { this.shadowRoot.querySelector(".voice-manager")?.close(); if (this._dialog?.open) this._dialog.close(); }
 
     _build() {
       const style = el("style");
@@ -361,8 +362,16 @@
       const fan=el("select");
       fan.addEventListener("change",()=>this._call("set_fan_speed",id,{fan_speed:fan.value}));
       fanline.append(fan);
-      node.append(head,map,actions,fanline);
-      return {node,name,status,battery,map,img,mapMessage,play,stop,dock,fanline,fan,lastMap:null};
+      const voice=button("Voice & sounds","mdi:account-voice","voice-open",async()=>{
+        const r=this._robots.find(x=>x.id===id);
+        if(!r)return;
+        try {
+          const {openVoiceManager}=await import("/valetudoha/voice-manager.js?v=0.1.7");
+          await openVoiceManager(this.shadowRoot,()=>this._hass,r);
+        } catch(e) { this._feedback=e.message||"Could not open voice manager";this._render(true); }
+      });
+      node.append(head,map,actions,fanline,voice);
+      return {node,name,status,battery,map,img,mapMessage,play,stop,dock,fanline,fan,voice,lastMap:null};
     }
 
     _setButton(b,text,ico) {
@@ -467,6 +476,8 @@
         }
         d.fan.value=r.fanSpeed;
         d.fan.disabled=!this._can(r,"set_fan_speed");
+        d.voice.hidden=!(r.voiceSupported||r.sshSupported)||this._hass?.user?.is_admin!==true;
+        d.voice.disabled=offline.has(r.state);
       }
     }
 

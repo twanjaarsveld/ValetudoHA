@@ -1,5 +1,8 @@
 ![ValetudoHA — local robot control for Home Assistant](https://raw.githubusercontent.com/twanjaarsveld/ValetudoHA/v0.1.2/assets/banner.png)
 
+> [!IMPORTANT]
+> **ValetudoHA is an independent, unofficial community project by Twan Jaarsveld.** It is not created, maintained, supported, or endorsed by the Valetudo developers. Please report issues with this integration here, not to the Valetudo project.
+
 A custom Home Assistant integration that uses the robot's local Valetudo HTTP v2 API. No MQTT broker, robot token, cloud account, separate proxy or add-on is required.
 
 <!-- ha-marketplace:exclude-start -->
@@ -47,6 +50,8 @@ Each robot receives its own:
 - Native Valetudo software update entity and update-check button if the built-in updater is enabled
 - Room/segment names in vacuum entity attributes if the robot supports segment cleaning
 - Native Map image entity with rendered floor plan, rooms, robot, charger, and cleaning path (where reported)
+- Live Robot position and Charger location sensors
+- Voice pack status with current language and installation progress (supported Roborock models)
 
 Example room-cleaning automation (replace the entity ID and room IDs with your own):
 
@@ -83,7 +88,9 @@ The robot needs Internet access to GitHub for its own update check/download, and
 
 ## Live map (experimental)
 
-The **Map** image entity fetches each robot's Valetudo JSON map over its local API and renders it in Home Assistant. Raw map JSON is embedded in the PNG using the ValetudoMap compressed text field, rather than stored in recorder state attributes. The enabled image entity polls independently of the normal status coordinator: approximately every 3 seconds away from the dock (including cleaning, returning and manual control), and every 10 seconds when docked. Unavailable robots are retried more slowly, and requests pause during Valetudo installation. The image timestamp and URL change when new map data arrives, so dashboard cards refresh automatically. Disable the entity if you do not need map polling.
+The **Map** image entity uses Valetudo's live `MapUpdated` server-sent events (SSE) and a shared local API connection for each robot. It renders a transparent map with sharper path, room colors and robot/charger markers; static floor layers are reused when only positions change. If a robot or proxy does not support SSE, the integration falls back to REST (approximately every 2 seconds away from the dock and 10 seconds when docked), then retries SSE. Raw JSON stays embedded in the PNG's `ValetudoMap` metadata. Position sensors share the same feed even when the image entity is disabled. Map requests pause during Valetudo installation.
+
+Two additional map sensors are created per robot: **Robot position** (`x, y` state, `x`, `y` and optional `angle` attributes) and **Charger location** (`x, y` state, attributes `x`, `y`). These use Valetudo map coordinates, not GPS. The interface follows [Tom-Finke/valetudo-map-position](https://github.com/Tom-Finke/valetudo-map-position); no MQTT or separate integration needed.
 
 Add a native **Picture entity** card, for example:
 
@@ -127,7 +134,22 @@ names:
 automation: automation.automatic_vacuum_2
 ```
 
-All display switches default to true; set them to false to hide the corresponding information. Robot names can be shortened (e.g. Roborock S5 1 becomes S5 1) on the main card, or individually overridden with `names` using the actual vacuum entity ID. On narrow cards, columns and button labels adapt to the available space. Omit `automation` if you do not have an existing automatic-cleaning automation. The card controls ValetudoHA entities only (not your previous MQTT duplicates). Add each robot in Settings → Devices & services → ValetudoHA; discoveries appear in the card after setup. "Stop" stops cleaning; "Return" sends a robot to its charging dock. The same Map image entity is used in the popup and native picture cards. YAML-resource mode uses the global frontend module loader as a fallback; the integration does not edit your YAML. If automatic resource loading fails, manually add `/valetudoha/valetudoha-card.js?v=0.1.6` as a JavaScript module in Dashboard Resources (or YAML resources), then reload the frontend.
+All display switches default to true; set them to false to hide the corresponding information. Robot names can be shortened (e.g. Roborock S5 1 becomes S5 1) on the main card, or individually overridden with `names` using the actual vacuum entity ID. On narrow cards, columns and button labels adapt to the available space. Omit `automation` if you do not have an existing automatic-cleaning automation. The card controls ValetudoHA entities only (not your previous MQTT duplicates). Add each robot in Settings → Devices & services → ValetudoHA; discoveries appear in the card after setup. "Stop" stops cleaning; "Return" sends a robot to its charging dock. The same Map image entity is used in the popup and native picture cards. YAML-resource mode uses the global frontend module loader as a fallback; the integration does not edit your YAML. If automatic resource loading fails, manually add `/valetudoha/valetudoha-card.js?v=0.1.7` as a JavaScript module in Dashboard Resources (or YAML resources), then reload the frontend.
+
+## Voice & sounds (experimental)
+
+Inspired by [Johannes Deml's Voice Pack Manager for Valetudo](https://github.com/JohannesDeml/voice-pack-manager-for-valetudo) (MIT). This is an independent HA-native implementation; no third-party voice recordings are included.
+
+Open **ValetudoHA Fleet → Fleet → Voice & sounds** on the individual robot (Home Assistant administrator only). This opens the voice tools in the same card. The Valetudo API supports complete Roborock voice packs; **Get official voice packs** loads the vendor catalog on demand, checks its published MD5, and offers installation. You can also install a compatible `.pkg` file. Installing a complete pack replaces the active pack. HA serves it at a random temporary URL for five minutes; the robot must be able to reach HA's internal URL. Start with a docked robot. This is not a firmware update.
+
+### Edit single sounds or play speech via SSH (Roborock S5)
+
+1. Open **SSH key settings** and choose your existing `.id_rsa` private key (OpenSSH or PEM). If you only have a WinSCP/PuTTY `.ppk`, export an OpenSSH private key using PuTTYgen. You do not need the `.pub` file. Use HTTPS while uploading a private key.
+2. Select **Read robot host fingerprint**; compare it to the known host fingerprint saved in WinSCP or your trusted SSH client. Confirm it and select **Test & save key**. The integration uses root SSH on port 22, exclusively on the selected S5, with a pinned host key and the robot's Valetudo system ID. Some old S5 Dropbear builds require legacy RSA/SHA-1 algorithms; these are enabled only in this S5 connection.
+3. Select **Load sounds from robot** to list existing WAV files in `/mnt/data/rockrobo/sounds`. Choose a sound and load its original for preview. You can upload an audio clip or record with your microphone (HTTPS and microphone permission required), or select an existing Home Assistant TTS provider and enter a phrase. Generate and preview the speech.
+4. **Speak on robot** uploads a temporary WAV and attempts playback via the firmware's `uart_test` or `sox` utility without changing its voices. **Replace selected sound** converts the recording to the original sample rate, mono 16-bit PCM WAV, backs up the first original in HA, then replaces and verifies only that one existing file. **Restore original** restores that stored copy. No full voice pack is rebuilt or removed by these SSH actions. Each recording is limited to 30 seconds; changes to individual sounds should be done while docked or idle.
+
+The private key and optional passphrase are stored in Home Assistant's private `.storage` with restricted file permissions, not encrypted at rest. Protect your HA host/backups; use a dedicated robot key if possible. Remove the key with **Remove key**. Original sound backups are retained for restoration. The SSH functionality and live playback are **experimental and S5-only**; it depends on actual firmware tools, file locations, SSH accessibility and sound format. Some firmware may require different playback utilities. The card does not provide an arbitrary SSH shell. TTS uses your configured HA provider, which may be cloud-based. No live playback over the ordinary Valetudo API alone.
 
 ## MQTT migration
 
@@ -147,8 +169,10 @@ API references: the robot's `http://ROBOT_IP/swagger/` documentation, [Valetudo 
 
 ## Tests
 
-`python -m unittest discover -s tests -v` (requires Python 3.12+, aiohttp and Pillow). The test suite uses four simulated HTTP robots to verify identity, names, basic auth, target isolation, attributes, command payloads, subnet validation, map data rendering, live position/path changes, refresh intervals and PNG metadata preservation, and check/download/apply update orchestration. Run `node --test tests/test_card.cjs` for frontend discovery, map updates, individual and bulk command targeting, and the optional automation toggle. The GitHub CI also includes a simulated HA browser smoke test on desktop and phone widths. These are not end-to-end Home Assistant or physical robot tests.
+`python -m unittest discover -s tests -v` (requires Python 3.12+, aiohttp, Pillow and asyncssh). The test suite uses four simulated HTTP robots to verify identity, names, basic auth, target isolation, attributes, command payloads, subnet validation, map data rendering, live position/path changes, refresh intervals and PNG metadata preservation, and check/download/apply update orchestration. A local authenticated SSH server simulation tests pinned host verification, single-file replacement and playback transfer. Run `node --test tests/test_card.cjs` for frontend discovery, map updates, individual and bulk command targeting, and the optional automation toggle. The GitHub CI also includes a simulated HA browser smoke test on desktop and phone widths. These are not end-to-end Home Assistant or physical robot tests.
 
 ## License
 
 Released under the [MIT License](LICENSE).
+
+Voice-pack workflow credit: Johannes Deml (MIT); map-position interface credit: Tom-Finke (MIT). No voice packs or third-party audio assets are redistributed.

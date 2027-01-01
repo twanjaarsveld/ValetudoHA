@@ -10,6 +10,8 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from .map_feed import MapFeed
+from .voice import VOICE, voice_supported, voice_snapshot
 from .api import ApiError, AuthenticationError, Client, RobotInfo, consumable_values, state_values
 from .updater import Updater, updater_snapshot
 from .update_schedule import (
@@ -31,10 +33,17 @@ class RobotCoordinator(DataUpdateCoordinator):
         self._command_lock = asyncio.Lock()
         self.updater = Updater(client, info.system_id)
         self.updating = False
+        self._voice_pending_until = 0
+        self.map_feed = MapFeed(hass, self)
         self._running_version = info.version
         self._entry = entry
         self.schedule = UpdateCheckSchedule()
         self._schedule_store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.update_check")
+
+    @property
+    def voice_busy(self):
+        voice = (self.data or {}).get("voice_pack") or {}
+        return monotonic() < self._voice_pending_until or voice.get("status") in ("downloading", "installing")
 
     @property
     def check_interval(self):
@@ -62,7 +71,7 @@ class RobotCoordinator(DataUpdateCoordinator):
     async def async_automatic_update_check(self):
         if (not self.schedule.due(self.check_interval, time())
                 or not self.last_update_success or self.updating
-                or self._command_lock.locked() or not eligible_for_check(self.data)):
+                or self.voice_busy or self._command_lock.locked() or not eligible_for_check(self.data)):
             return
         try:
             await self.check_update()
@@ -89,6 +98,10 @@ class RobotCoordinator(DataUpdateCoordinator):
             data = state_values(await self.client.attributes())
             update_state = updater_snapshot(await self.client.optional("/updater/state"))
             data["updater"] = update_state
+            if voice_supported(self.info):
+                data["voice_pack"] = voice_snapshot(await self.client.optional(CAP_BASE + VOICE))
+                if (data["voice_pack"] or {}).get("status") in ("downloading", "installing"):
+                    self._voice_pending_until = 0
             if update_state and update_state["current"]:
                 self._running_version = update_state["current"]
             if monotonic() - self._last_extended >= 60:
@@ -131,21 +144,21 @@ class RobotCoordinator(DataUpdateCoordinator):
             raise UpdateFailed(str(exc)) from exc
 
     async def send(self, cap: str, payload: dict, suffix: str = ""):
-        if self.updating:
-            raise HomeAssistantError("Robot is installing a Valetudo update")
+        if self.updating or self.voice_busy:
+            raise HomeAssistantError("Robot is installing an update or voice pack")
         if cap not in self.info.capabilities:
             raise HomeAssistantError("This capability is not supported by this robot")
         try:
             async with self._command_lock:
-                if self.updating:
-                    raise HomeAssistantError("Robot is installing a Valetudo update")
+                if self.updating or self.voice_busy:
+                    raise HomeAssistantError("Robot is installing an update or voice pack")
                 await self.client.command(self.info.system_id, cap, payload, suffix)
         except ApiError as exc:
             raise HomeAssistantError(str(exc)) from exc
         await self.async_request_refresh()
 
     async def check_update(self):
-        if self.updating or self._command_lock.locked():
+        if self.updating or self.voice_busy or self._command_lock.locked():
             raise HomeAssistantError("Robot is busy")
         try:
             async with self._command_lock:
@@ -157,9 +170,10 @@ class RobotCoordinator(DataUpdateCoordinator):
             await self.async_request_refresh()
 
     async def install_update(self, target, report):
-        if self.updating or self._command_lock.locked():
+        if self.updating or self.voice_busy or self._command_lock.locked():
             raise HomeAssistantError("Robot is busy")
         self.updating = True
+        self.async_update_listeners()
         try:
             async with self._command_lock:
                 await self.updater.install(target, report)
@@ -169,4 +183,5 @@ class RobotCoordinator(DataUpdateCoordinator):
             raise HomeAssistantError(str(exc)) from exc
         finally:
             self.updating = False
+            self.async_update_listeners()
             await self.async_request_refresh()
