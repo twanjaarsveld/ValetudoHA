@@ -47,7 +47,7 @@ Each robot receives its own:
 - Suction power, water level, operation mode (when supported)
 - Consumable lifetimes (remaining minutes or percent according to the API)
 - Dock status and attachments if reported by the model
-- Native Valetudo software update entity and update-check button if the built-in updater is enabled
+- Native Valetudo software update entity and update-check button (kept registered even while the built-in updater is disabled or temporarily unreachable)
 - Room/segment names in vacuum entity attributes if the robot supports segment cleaning
 - Native Map image entity with rendered floor plan, rooms, robot, charger, and cleaning path (where reported)
 - Live Robot position and Charger location sensors
@@ -71,7 +71,7 @@ The room ID/name dictionary is exposed as the vacuum entity's `rooms` attribute.
 
 ## Update from Home Assistant
 
-ValetudoHA automatically checks for compatible releases **weekly by default** for each robot. It checks initially after setup if due, and then checks at the configured interval whenever the robot is docked, online and the updater is idle. Existing offered releases remain available for your approval. Successful check times are saved across Home Assistant restarts. Failed checks are retried after a short cooldown.
+ValetudoHA automatically checks for compatible releases **weekly by default** for each robot. It checks initially after setup if due, and then checks at the configured interval whenever the robot is docked, online and the updater is idle. Existing offered releases remain available for your approval. Successful check times are saved across Home Assistant restarts. Failed checks are retried after a short cooldown. If the robot restarts and loses its updater result, the integration checks again when docked after a 30-minute cooldown rather than waiting until the next regular interval. Manual-only mode is respected.
 
 To change or disable automatic checks, open **Settings → Devices & services → ValetudoHA → Configure** on the individual robot's integration entry and choose **Every hour**, **Every day**, **Every week** or **Manual only**. Manual checks remain available at any time subject to the updater's safety constraints. Automatic checks never download or install updates.
 
@@ -84,7 +84,7 @@ To change or disable automatic checks, open **Settings → Devices & services �
 
 **This updates the Valetudo software only**, not the underlying vendor firmware. The installed Valetudo update provider is preserved. No firmware download URLs or binaries are supplied by this integration; Valetudo handles selection and verification. No automatic installation, flashing, SSH, or firmware modification. Keep the robot docked and powered, and do not interrupt an update. Back up your robot separately; the integration cannot make robot backups.
 
-The robot needs Internet access to GitHub for its own update check/download, and a working built-in updater. Choose Manual only if you prefer no scheduled Internet checks. If the updater is disabled, unsupported, or reports an error, the integration cannot enable or bypass it. If an install cannot be verified after restarting, inspect the robot's webpage before retrying.
+The robot needs Internet access to GitHub for its own update check/download, and a working built-in updater. Choose Manual only if you prefer no scheduled Internet checks. If the updater is disabled, unsupported, or reports an error, the integration cannot enable or bypass it. The update entity stays on the device page and reports the updater status; Home Assistant only lists a pending update when the robot actually offers a compatible release. The integration itself is updated by Marketplace/HACS, which manages its own release checks; open the repository in Marketplace to select the latest version if the update notification has not appeared yet. If an install cannot be verified after restarting, inspect the robot's webpage before retrying.
 
 ## Live map (experimental)
 
@@ -136,7 +136,7 @@ names:
 automation: automation.automatic_vacuum_2
 ```
 
-All display switches default to true; set them to false to hide the corresponding information. Robot names can be shortened (e.g. Roborock S5 1 becomes S5 1) on the main card, or individually overridden with `names` using the actual vacuum entity ID. On narrow cards, columns and button labels adapt to the available space. Omit `automation` if you do not have an existing automatic-cleaning automation. The card controls ValetudoHA entities only (not your previous MQTT duplicates). Add each robot in Settings → Devices & services → ValetudoHA; discoveries appear in the card after setup. "Stop" stops cleaning; "Return" sends a robot to its charging dock. The full-screen fleet popup automatically fits the available display and uses pages on smaller screens or larger fleets instead of scrolling. Each robot offers start/pause, stop, dock and (when supported) Locate to play its location sound. The robot icon animates while cleaning and respects reduced-motion settings. Voice & sounds opens a full-screen, tabbed editor. The same Map image entity is used in the popup and native picture cards. YAML-resource mode uses the global frontend module loader as a fallback; the integration does not edit your YAML. If automatic resource loading fails, manually add `/valetudoha/valetudoha-card.js?v=0.1.9` as a JavaScript module in Dashboard Resources (or YAML resources), then reload the frontend.
+All display switches default to true; set them to false to hide the corresponding information. Robot names can be shortened (e.g. Roborock S5 1 becomes S5 1) on the main card, or individually overridden with `names` using the actual vacuum entity ID. On narrow cards, columns and button labels adapt to the available space. Omit `automation` if you do not have an existing automatic-cleaning automation. The card controls ValetudoHA entities only (not your previous MQTT duplicates). Add each robot in Settings → Devices & services → ValetudoHA; discoveries appear in the card after setup. "Stop" stops cleaning; "Return" sends a robot to its charging dock. The full-screen fleet popup automatically fits the available display and uses pages on smaller screens or larger fleets instead of scrolling. Each robot offers start/pause, stop, dock and (when supported) Locate to play its location sound. The robot icon animates while cleaning and respects reduced-motion settings. Voice & sounds opens a full-screen, tabbed editor. The same Map image entity is used in the popup and native picture cards. YAML-resource mode uses the global frontend module loader as a fallback; the integration does not edit your YAML. If automatic resource loading fails, manually add `/valetudoha/valetudoha-card.js?v=0.1.10` as a JavaScript module in Dashboard Resources (or YAML resources), then reload the frontend.
 
 ## Voice & sounds (experimental)
 

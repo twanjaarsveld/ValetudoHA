@@ -325,6 +325,18 @@ class ScheduleTests(unittest.TestCase):
             invalid.restore({"last_checked": value})
             self.assertIsNone(invalid.last_checked)
 
+    def test_idle_after_robot_restart_rechecks_without_waiting_a_week(self):
+        s = UpdateCheckSchedule()
+        s.restore({"last_checked": 1000})
+        self.assertFalse(s.due("weekly", 2799, IDLE))
+        self.assertTrue(s.due("weekly", 2800, IDLE))
+        self.assertFalse(s.due("weekly", 2800, CURRENT))
+        self.assertFalse(s.due("weekly", 2800, READY))
+        self.assertFalse(s.due("off", 2800, IDLE))
+        s.failed(2800)
+        self.assertFalse(s.due("weekly", 4599, IDLE))
+        self.assertTrue(s.due("weekly", 4600, IDLE))
+
     def test_retry_after_failure(self):
         s = UpdateCheckSchedule()
         s.failed(1000)

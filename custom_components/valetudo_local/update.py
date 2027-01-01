@@ -3,21 +3,14 @@ from homeassistant.components.update import UpdateEntity, UpdateEntityFeature
 from homeassistant.exceptions import HomeAssistantError
 
 from .entity import RobotEntity
-from .updater import READY, DOWNLOADING, APPLY, DISABLED, CURRENT
+from .updater import READY, DOWNLOADING, APPLY, CURRENT
+from .update_schedule import eligible_for_check
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    c = entry.runtime_data
-    added = False
-
-    def add_updater():
-        nonlocal added
-        if not added and c.data.get("updater") and c.data["updater"]["state"] != DISABLED:
-            added = True
-            async_add_entities([ValetudoUpdate(c)])
-    add_updater()
-    entry.async_on_unload(c.async_add_listener(add_updater))
-
+    # Register once even when the optional updater endpoint is unavailable
+    # or disabled at startup. Its unique ID stays stable across all states.
+    async_add_entities([ValetudoUpdate(entry.runtime_data)])
 
 class ValetudoUpdate(RobotEntity, UpdateEntity):
     _attr_name = "Valetudo update"
@@ -38,8 +31,9 @@ class ValetudoUpdate(RobotEntity, UpdateEntity):
 
     @property
     def available(self):
-        return (super().available and bool(self.updater)
-                and self.updater.get("state") != DISABLED) or self._install_active
+        # Online robot, unknown updater: expose the unknown status rather than
+        # remove the entity or fabricate a current/latest version.
+        return super().available or self._install_active
 
     @property
     def installed_version(self):
@@ -64,7 +58,7 @@ class ValetudoUpdate(RobotEntity, UpdateEntity):
 
     @property
     def extra_state_attributes(self):
-        return {"updater_status": self.updater.get("state"), "updater_error": self.updater.get("error"),
+        return {"updater_status": self.updater.get("state") or "unavailable", "updater_error": self.updater.get("error"),
                 "updater_message": self.updater.get("message"),
                 "automatic_check_interval": self.coordinator.check_interval,
                 "last_checked": self.coordinator.last_checked}
@@ -72,6 +66,17 @@ class ValetudoUpdate(RobotEntity, UpdateEntity):
     def version_is_newer(self, latest_version, installed_version):
         # The robot's updater decides compatibility, including nightly commit ids.
         return latest_version != installed_version
+
+    async def async_update(self):
+        """Refresh state, and check on explicit HA update-entity requests.
+
+        The coordinator polls normally without invoking this method.
+        """
+        await super().async_update()
+        c = self.coordinator
+        if (c.last_update_success and not c.updating and not c.voice_busy
+                and not c._command_lock.locked() and eligible_for_check(c.data)):
+            await c.check_update()
 
     async def async_release_notes(self):
         notes = self.updater.get("changelog")

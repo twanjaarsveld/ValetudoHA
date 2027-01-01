@@ -34,10 +34,17 @@ class UpdateCheckSchedule:
         if isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(value) and value >= 0:
             self.last_checked = value
 
-    def due(self, choice: str, now: float) -> bool:
+    def due(self, choice: str, now: float, updater_state: str | None = None) -> bool:
         interval = INTERVALS[interval_choice(choice)]
         if interval == 0 or now < self.retry_at:
             return False
+        # Valetudo resets its updater to IDLE after a reboot, reconfiguration or
+        # expired download. A saved check time is then no longer proof that the
+        # robot knows the available version. Recheck after a short cooldown
+        # instead of waiting up to a week. Manual-only mode remains respected.
+        if (updater_state == IDLE and self.last_checked is not None
+                and now - self.last_checked >= RETRY_SECONDS):
+            return True
         return (self.last_checked is None or now < self.last_checked
                 or now - self.last_checked >= interval)
 

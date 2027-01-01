@@ -7,17 +7,9 @@ from .updater import DISABLED
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    c = entry.runtime_data
-    added = False
-
-    def add_button():
-        nonlocal added
-        if not added and c.data.get("updater") and c.data["updater"]["state"] != DISABLED:
-            added = True
-            async_add_entities([CheckUpdate(c)])
-    add_button()
-    entry.async_on_unload(c.async_add_listener(add_button))
-
+    # Keep the button in the device registry even if the updater is temporarily
+    # inaccessible. It becomes available automatically when the endpoint returns.
+    async_add_entities([CheckUpdate(entry.runtime_data)])
 
 class CheckUpdate(RobotEntity, ButtonEntity):
     _attr_name = "Check for Valetudo updates"

@@ -69,7 +69,7 @@ class RobotCoordinator(DataUpdateCoordinator):
             _LOGGER.warning("Could not save update check schedule for %s", self.info.name)
 
     async def async_automatic_update_check(self):
-        if (not self.schedule.due(self.check_interval, time())
+        if (not self.schedule.due(self.check_interval, time(), ((self.data or {}).get("updater") or {}).get("state"))
                 or not self.last_update_success or self.updating
                 or self.voice_busy or self._command_lock.locked() or not eligible_for_check(self.data)):
             return

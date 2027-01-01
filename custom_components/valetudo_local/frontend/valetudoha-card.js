@@ -497,7 +497,7 @@
           return;
         }
         try {
-          const {openVoiceManager}=await import("/valetudoha/voice-manager.js?v=0.1.9");
+          const {openVoiceManager}=await import("/valetudoha/voice-manager.js?v=0.1.10");
           await openVoiceManager(this.shadowRoot,()=>this._hass,r);
         } catch(e) { this._feedback=e.message||"Could not open voice manager";this._render(true); }
       });
