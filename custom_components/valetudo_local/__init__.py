@@ -11,7 +11,7 @@ from .const import DOMAIN
 from .api import ApiError, AuthenticationError, Client
 from .coordinator import RobotCoordinator
 
-PLATFORMS = [Platform.VACUUM, Platform.SENSOR, Platform.SELECT, Platform.BINARY_SENSOR, Platform.BUTTON, Platform.UPDATE]
+PLATFORMS = [Platform.VACUUM, Platform.SENSOR, Platform.SELECT, Platform.BINARY_SENSOR, Platform.BUTTON, Platform.UPDATE, Platform.IMAGE]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

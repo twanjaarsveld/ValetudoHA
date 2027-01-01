@@ -1,10 +1,16 @@
 {
   "domain": "valetudo_local",
   "name": "ValetudoHA",
+  "categories": [
+    "appliances_cleaning.cleaning"
+  ],
   "codeowners": [
     "@twanjaarsveld"
   ],
   "config_flow": true,
+  "connectivity": [
+    "network"
+  ],
   "dependencies": [
     "network",
     "zeroconf"
@@ -12,10 +18,10 @@
   "documentation": "https://github.com/twanjaarsveld/ValetudoHA",
   "integration_type": "device",
   "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/twanjaarsveld/ValetudoHA/issues",
   "requirements": [],
-  "version": "0.1.1",
+  "version": "0.1.2",
   "zeroconf": [
     "_valetudo._tcp.local."
-  ],
-  "issue_tracker": "https://github.com/twanjaarsveld/ValetudoHA/issues"
+  ]
 }

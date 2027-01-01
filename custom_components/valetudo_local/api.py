@@ -73,7 +73,7 @@ class Client:
         self.timeout = aiohttp.ClientTimeout(total=timeout)
 
     async def request(self, path: str, *, payload: dict | None = None,
-                      write: bool = False) -> Any:
+                      write: bool = False, max_bytes: int | None = None) -> Any:
         try:
             async with self.session.request(
                 "PUT" if write else "GET",
@@ -89,6 +89,14 @@ class Client:
                     raise ApiError(f"{path}: HTTP {response.status}")
                 if write:
                     return None
+                if max_bytes is not None:
+                    import json
+                    raw = bytearray()
+                    async for chunk in response.content.iter_chunked(64 * 1024):
+                        raw.extend(chunk)
+                        if len(raw) > max_bytes:
+                            raise ApiError(f"{path}: response too large")
+                    return json.loads(raw)
                 return await response.json(content_type=None)
         except (aiohttp.ClientError, TimeoutError, ValueError, UnicodeError) as exc:
             raise ApiError(f"Unable to read {path}") from exc
@@ -134,6 +142,15 @@ class Client:
         if not isinstance(result, list) or not all(isinstance(x, dict) for x in result):
             raise ApiError("Invalid robot state")
         return result
+
+    async def map_data(self, expected: str) -> dict:
+        await self.verify(expected)
+        data = await self.request("/robot/state/map", max_bytes=12 * 1024 * 1024)
+        if not isinstance(data, dict):
+            raise ApiError("Valetudo did not return a map")
+        # Prevent a reassigned address from leaking another robot's map.
+        await self.verify(expected)
+        return data
 
     async def command(self, expected: str, capability: str,
                       data: dict, suffix: str = "") -> None:

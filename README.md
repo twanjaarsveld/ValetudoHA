@@ -1,17 +1,18 @@
-# ValetudoHA · v0.1.1
-
-![ValetudoHA icon](custom_components/valetudo_local/brand/icon.png)
+![ValetudoHA — local robot control for Home Assistant](https://raw.githubusercontent.com/twanjaarsveld/ValetudoHA/v0.1.2/assets/banner.png)
 
 A custom Home Assistant integration that uses the robot's local Valetudo HTTP v2 API. No MQTT broker, robot token, cloud account, separate proxy or add-on is required.
 
-## Installation (HACS)
+<!-- ha-marketplace:exclude-start -->
 
-1. Open HACS in Home Assistant.
-2. Open the three-dot menu → **Custom repositories**.
+## Installation (Marketplace / HACS)
+
+[![Open ValetudoHA in Home Assistant](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=twanjaarsveld&repository=ValetudoHA&category=integration)
+
+1. Open **Settings → Marketplace** in Home Assistant (or HACS on older versions).
+2. Choose **Add from link** / **Custom repositories**.
 3. Enter `https://github.com/twanjaarsveld/ValetudoHA` and select **Integration**.
-4. Add the repository, open **ValetudoHA**, and download the latest version.
-5. Restart Home Assistant, then open **Settings → Devices & services**.
-6. Confirm each discovered robot, or add **ValetudoHA** manually to search the local network.
+4. Open **ValetudoHA**, and download the latest release.
+5. Restart Home Assistant if requested.
 
 ### Manual alternative
 
@@ -24,6 +25,12 @@ A custom Home Assistant integration that uses the robot's local Valetudo HTTP v2
 3. Restart Home Assistant (a full core restart).
 4. Open **Settings → Devices & services**. Valetudo robots broadcasting `_valetudo._tcp.local.` should appear under **Discovered**. Select **Add** for each robot.
 5. If discovery is not visible, click **Add integration → ValetudoHA → Search local network**. Leave the subnet blank to search the enabled HA IPv4 networks, or enter the relevant private /24 CIDR. Confirm each discovered robot under Discovered. You can also choose Enter address manually for HTTP-authenticated or routed devices.
+
+<!-- ha-marketplace:exclude-end -->
+
+## Connect your robots
+
+Open **Settings → Devices & services** and confirm each discovered Valetudo robot, or choose **Add integration → ValetudoHA** to search the local network or enter an address.
 
 Home Assistant must be able to reach the robot's HTTP server. mDNS usually does not cross VLANs without a reflector; the subnet scan or manual address can work across routed, firewall-permitted networks. Docker users should configure HA networking so mDNS and LAN addresses are visible. Only IPv4 private /24-or-smaller scans are supported; no continual background port scanning.
 
@@ -39,6 +46,7 @@ Each robot receives its own:
 - Dock status and attachments if reported by the model
 - Native Valetudo software update entity and update-check button if the built-in updater is enabled
 - Room/segment names in vacuum entity attributes if the robot supports segment cleaning
+- Native Map image entity with rendered floor plan, rooms, robot, charger, and cleaning path (where reported)
 
 Example room-cleaning automation (replace the entity ID and room IDs with your own):
 
@@ -73,22 +81,41 @@ To change or disable automatic checks, open **Settings → Devices & services �
 
 The robot needs Internet access to GitHub for its own update check/download, and a working built-in updater. Choose Manual only if you prefer no scheduled Internet checks. If the updater is disabled, unsupported, or reports an error, the integration cannot enable or bypass it. If an install cannot be verified after restarting, inspect the robot's webpage before retrying.
 
+## Live map (experimental)
+
+The **Map** image entity fetches each robot's Valetudo JSON map over its local API and renders it in Home Assistant. Raw map JSON is embedded in the PNG using the ValetudoMap compressed text field, rather than stored in recorder state attributes. The enabled image entity refreshes about every 30 seconds during cleaning or returning and every two minutes otherwise. Disable the entity if you do not need map polling.
+
+Add a native **Picture entity** card, for example:
+
+```yaml
+type: picture-entity
+entity: image.roborock_s5_4_map
+show_name: true
+show_state: false
+```
+
+Replace the example entity ID with the actual Map image entity for your robot. No additional dashboard card or MQTT is required for basic display. Existing third-party cards designed specifically for MQTT camera entities may not accept an image entity. Room/zone interactions that rely on MQTT are not supported by this image. Real robot testing is still needed.
+
 ## MQTT migration
 
 This integration is independent of MQTT. Keep MQTT enabled until you confirm the replacement entities, then disable Valetudo MQTT on the robots or remove its old HA entities if you no longer want them. Don't remove any unrelated MQTT devices. Existing MQTT automations may need their entity IDs changed. The new integration uses the separate domain `valetudo_local`.
 
 ## Technical notes and limits
 
-- The bundled ValetudoHA icon is displayed by Home Assistant 2026.3 or later; older versions and some HACS listing views may show a generic placeholder.
+- Bundled light and dark icons and landscape logos are supported by Home Assistant 2026.3 or later. Marketplace and Home Assistant may need a restart or refreshed frontend to show changed branding; the uninstalled catalog listing is independently cached.
 - Designed for HA 2025.10 or later using current config flow and entity APIs; actual HA runtime and physical robot testing are still required.
 - Compatible Valetudo v2 robots are identified using `/api/v2/valetudo`, `/api/v2/robot` and reported capabilities. Current attributes and updater state are polled every 15 seconds; optional maintenance, presets and segments every 60 seconds. No MQTT or map download on each poll.
 - The robot identity is checked before any write, to avoid sending commands to a reassigned IP.
-- Map dashboard rendering is not included in this initial version. Native MQTT map cards will not automatically work with these new entities.
+- Map rendering is experimental. Native MQTT map-card controls will not automatically work without MQTT.
 - This is an unofficial integration, not maintained by the official Valetudo team.
-- Distributed as a custom HACS repository; not included in the default HACS catalog.
+- Distributed as a custom Marketplace/HACS repository, not yet in the public default catalog.
 
 API references: the robot's `http://ROBOT_IP/swagger/` documentation, [Valetudo upstream](https://github.com/Hypfer/Valetudo) and [Home Assistant integration development docs](https://developers.home-assistant.io/).
 
 ## Tests
 
-`python -m unittest discover -s tests -v` (requires Python 3.12+ and aiohttp). The test suite uses four simulated HTTP robots to verify identity, names, basic auth, target isolation, attributes, command payloads, subnet validation, and check/download/apply update orchestration. These are not end-to-end Home Assistant or physical robot tests.
+`python -m unittest discover -s tests -v` (requires Python 3.12+, aiohttp and Pillow). The test suite uses four simulated HTTP robots to verify identity, names, basic auth, target isolation, attributes, command payloads, subnet validation, map data rendering and PNG metadata preservation, and check/download/apply update orchestration. These are not end-to-end Home Assistant or physical robot tests.
+
+## License
+
+Released under the [MIT License](LICENSE).

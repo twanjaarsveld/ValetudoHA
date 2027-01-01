@@ -1,6 +1,8 @@
 """Regression tests against four isolated in-process HTTP robots (no HA required)."""
 import asyncio
 import importlib
+import io
+import json
 from pathlib import Path
 import sys
 import types
@@ -8,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from aiohttp import web, ClientSession, BasicAuth
+from PIL import Image
 
 # Load the API-only modules without importing Home Assistant's entrypoint.
 package = types.ModuleType("valetudo_local")
@@ -19,7 +22,25 @@ from valetudo_local.discovery import adapter_networks, validated_network, scan
 from valetudo_local.updater import Updater, READY, CURRENT, APPLY, DOWNLOADING, IDLE, ERROR, updater_snapshot
 
 
+from valetudo_local.map_image import render_map
 from valetudo_local.update_schedule import UpdateCheckSchedule, interval_choice, eligible_for_check
+
+
+MAP = {
+    "__class": "ValetudoMap", "size": {"x": 500, "y": 400}, "pixelSize": 5,
+    "metaData": {"version": 2, "nonce": "sample"},
+    "layers": [
+        {"type": "floor", "compressedPixels": [20, 20, 20, 20, 21, 20]},
+        {"type": "segment", "compressedPixels": [25, 22, 16, 25, 23, 16],
+         "metaData": {"segmentId": "1", "name": "Living room"}},
+        {"type": "wall", "compressedPixels": [20, 19, 20]},
+    ],
+    "entities": [
+        {"type": "robot_position", "points": [150, 110]},
+        {"type": "charger_location", "points": [105, 105]},
+        {"type": "path", "points": [100, 100, 150, 110]},
+    ],
+}
 
 
 class MockRobot:
@@ -66,6 +87,8 @@ class MockRobot:
                     {"__class": "StatusStateAttribute", "value": self.status, "flag": "none"},
                     {"__class": "PresetSelectionStateAttribute", "type": "fan_speed", "value": "medium"},
                 ])
+            if p == "robot/state/map":
+                return web.json_response({**MAP, "metaData": {**MAP["metaData"], "robot": self.uid}})
             if p == "updater/state":
                 state = {"__class": self.state, "busy": False, "metaData": {}}
                 if self.state in (READY, APPLY, DOWNLOADING):
@@ -143,6 +166,19 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["fan_speed"], "medium")
         self.assertEqual(consumable_values([{"type":"brush","subType":"main","remaining":{"value":900,"unit":"minutes"}}]),
                          {"brush_main": {"value":900,"unit":"minutes"}})
+
+    async def test_map_data_is_targeted_and_embedded(self):
+        r = self.robots[2]
+        client = Client(self.session, r.url)
+        data = await client.map_data(r.uid.lower())
+        im = Image.open(io.BytesIO(render_map(data)))
+        self.assertEqual(im.format, "PNG")
+        self.assertEqual(json.loads(im.info["ValetudoMap"]), data)
+        self.assertEqual(data["metaData"]["robot"], r.uid)
+        self.assertGreater(im.width, 0)
+        self.assertTrue(all(not robot.actions for robot in self.robots))
+        with self.assertRaises(ApiError):
+            await client.map_data(self.robots[0].uid.lower())
 
     async def test_basic_auth(self):
         r = self.robots[0]
@@ -249,6 +285,15 @@ class ScheduleTests(unittest.TestCase):
 
 
 class UtilityTests(unittest.TestCase):
+    def test_map_bounds_and_metadata(self):
+        with self.assertRaises(ValueError):
+            render_map({**MAP, "size": {"x": 999999, "y": 999999}})
+        with self.assertRaises(ValueError):
+            render_map({**MAP, "layers": []})
+        im = Image.open(io.BytesIO(render_map(MAP)))
+        self.assertEqual(json.loads(im.info["ValetudoMap"]), MAP)
+        self.assertLessEqual(max(im.size), 1200)
+
     def test_normalize(self):
         self.assertEqual(normalize_url("192.168.1.2:80"), "http://192.168.1.2")
         self.assertEqual(normalize_url("https://vacuum.local:443/"), "https://vacuum.local")
