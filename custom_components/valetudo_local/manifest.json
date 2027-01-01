@@ -14,6 +14,7 @@
   "dependencies": [
     "frontend",
     "http",
+    "lovelace",
     "network",
     "zeroconf"
   ],
@@ -22,7 +23,7 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/twanjaarsveld/ValetudoHA/issues",
   "requirements": [],
-  "version": "0.1.4",
+  "version": "0.1.5",
   "zeroconf": [
     "_valetudo._tcp.local."
   ]

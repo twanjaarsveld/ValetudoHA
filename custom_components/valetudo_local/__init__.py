@@ -1,8 +1,11 @@
 """Valetudo Local Home Assistant integration."""
+import logging
 from pathlib import Path
 
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
+from homeassistant.components.lovelace.const import LOVELACE_DATA
+from homeassistant.components.lovelace.resources import ResourceStorageCollection
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_URL, CONF_USERNAME, CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant
@@ -12,9 +15,12 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
+from .card_resources import CARD_PATH, CARD_URL, async_ensure_card_resource
 
 from .api import ApiError, AuthenticationError, Client
 from .coordinator import RobotCoordinator
+
+_LOGGER = logging.getLogger(__name__)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -24,9 +30,20 @@ PLATFORMS = [Platform.VACUUM, Platform.SENSOR, Platform.SELECT, Platform.BINARY_
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Serve the bundled Lovelace card and load it without extra resources."""
     card = Path(__file__).parent / "frontend" / "valetudoha-card.js"
-    url = "/valetudoha/valetudoha-card.js"
-    await hass.http.async_register_static_paths([StaticPathConfig(url, str(card), False)])
-    add_extra_js_url(hass, f"{url}?v=0.1.4")
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(CARD_PATH, str(card), False)]
+    )
+    # The dashboard loader waits for Lovelace resources before creating cards.
+    # This avoids relying solely on global frontend modules in cached apps.
+    resources = hass.data[LOVELACE_DATA].resources
+    if isinstance(resources, ResourceStorageCollection):
+        try:
+            await async_ensure_card_resource(resources)
+            return True
+        except Exception:
+            _LOGGER.exception("Could not register the ValetudoHA dashboard resource; using frontend module fallback")
+    # YAML resources are user-managed. Never modify configuration.yaml.
+    add_extra_js_url(hass, CARD_URL)
     return True
 
 

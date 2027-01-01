@@ -100,14 +100,14 @@ Replace the example entity ID with the actual Map image entity for your robot. N
 
 The integration includes its own **ValetudoHA Fleet** card. It automatically finds all vacuum entities created by ValetudoHA, including devices added later, without hard-coded entity IDs. It includes individual start/stop and return-to-dock controls, fleet-wide start/stop/return, status and battery indicators, an optional automation toggle, and a single popup with all robot maps and controls. No Browser Mod, Button Card, MQTT, or additional frontend repository is needed.
 
-After updating and restarting Home Assistant, reload the dashboard or reopen the mobile app. Add a **Manual** card with:
+After updating and restarting Home Assistant, reload the dashboard or reopen the mobile app. Search for **ValetudoHA Fleet** in the **Add card** picker. The integration automatically registers the card resource with storage-mode dashboards and upgrades its version without creating a duplicate. Alternatively, add a **Manual** card with:
 
 ```yaml
 type: custom:valetudoha-card
 title: Vacuums
 ```
 
-You can also select **ValetudoHA Fleet** in the card picker. Optional settings:
+Optional settings:
 
 ```yaml
 type: custom:valetudoha-card
@@ -117,7 +117,7 @@ show_maps: true
 automation: automation.automatic_vacuum_2
 ```
 
-Omit `automation` if you do not have an existing automatic-cleaning automation. The card controls ValetudoHA entities only (not your previous MQTT duplicates). Add each robot in Settings → Devices & services → ValetudoHA; discoveries appear in the card after setup. "Stop" stops cleaning; "Return" sends a robot to its charging dock. The same Map image entity is used in the popup and native picture cards. If automatic resource loading fails, manually add `/valetudoha/valetudoha-card.js?v=0.1.4` as a JavaScript module in Dashboard Resources, then reload the frontend.
+Omit `automation` if you do not have an existing automatic-cleaning automation. The card controls ValetudoHA entities only (not your previous MQTT duplicates). Add each robot in Settings → Devices & services → ValetudoHA; discoveries appear in the card after setup. "Stop" stops cleaning; "Return" sends a robot to its charging dock. The same Map image entity is used in the popup and native picture cards. YAML-resource mode uses the global frontend module loader as a fallback; the integration does not edit your YAML. If automatic resource loading fails, manually add `/valetudoha/valetudoha-card.js?v=0.1.5` as a JavaScript module in Dashboard Resources (or YAML resources), then reload the frontend.
 
 ## MQTT migration
 
