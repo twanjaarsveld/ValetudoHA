@@ -4,9 +4,10 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 from time import monotonic
 
-from aiohttp import web, ClientTimeout, ClientError
+from aiohttp import web, ClientTimeout
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -14,12 +15,14 @@ from homeassistant.helpers.network import get_url
 from homeassistant.helpers.storage import Store
 from homeassistant.exceptions import HomeAssistantError
 
-from .api import ApiError, state_values
+from .api import state_values
+from .voice_errors import voice_error_message
 from .const import DOMAIN, CAP_BASE
 from .voice import (VOICE, CATALOG, MAX_PACK, MAX_WAV, PACK_TTL, PackDelivery, catalog_entries,
                     md5_hex, ssh_supported, voice_supported, voice_snapshot, validate_wav, wav_format)
 
 VOICE_PATH = "/api/valetudoha/voice"
+_LOGGER = logging.getLogger(__name__)
 
 
 async def read_bounded(request, limit):
@@ -200,16 +203,12 @@ class VoiceView(HomeAssistantView):
                     raise ValueError("Robot is updating")
                 await ssh_audio.play(coordinator, settings, wav)
             return self.json({"message": "Audio playback finished"})
-        except (ValueError, ApiError, ClientError, TimeoutError, HomeAssistantError) as exc:
-            # Never include credentials, URL tokens or underlying SSH exception text.
-            if action.startswith("ssh_") or action in ("play", "sounds", "sound", "replace", "restore"):
-                message = str(exc) if type(exc) is ValueError else "SSH operation failed. Check the key, host fingerprint, robot network and sound player."
-            else:
-                message = str(exc) if type(exc) is ValueError else "Voice operation failed. Check the robot and network."
+        except Exception as exc:
+            message = voice_error_message(action, exc)
+            # Class and operation only: no SSH keys/passphrases, uploaded content,
+            # raw server responses or temporary download tokens in logs.
+            _LOGGER.warning("Voice operation %s failed (%s)", action, type(exc).__name__)
             return self.json_message(message, 400)
-        except Exception:
-            # AsyncSSH errors can include internal key/command details; do not disclose them.
-            return self.json_message("Voice operation failed. Check the selected file, robot and network.", 400)
 
     async def _install(self, coordinator, pack):
         if coordinator.updating or coordinator._command_lock.locked():

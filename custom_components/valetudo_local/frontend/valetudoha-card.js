@@ -97,7 +97,7 @@
         if (mapUrl && typeof hass.hassUrl === "function") mapUrl = hass.hassUrl(mapUrl);
         const fan = Array.isArray(a.fan_speed_list) ? a.fan_speed_list.filter(x => typeof x === "string") : [];
         return {id, name: a.friendly_name || id.slice(7).replaceAll("_", " "),
-          state, battery, mapUrl, fan, fanSpeed: a.fan_speed || "", voiceSupported: a.valetudoha_voice_supported === true, sshSupported: a.valetudoha_ssh_supported === true};
+          state, battery, mapUrl, fan, fanSpeed: a.fan_speed || "", voiceSupported: a.valetudoha_voice_supported === true, sshSupported: a.valetudoha_ssh_supported === true, locateSupported: a.valetudoha_locate_supported === true};
       }).sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric: true}) || a.id.localeCompare(b.id));
   }
 
@@ -163,42 +163,84 @@
     .feedback:empty { display:none; }
     .empty { color:var(--muted); text-align:center; font-size:14px; padding:20px 2px; }
     [hidden] { display:none !important; }
-    dialog { border:1px solid var(--line); border-radius:20px; color:var(--primary-text-color); background:var(--surface);
-      padding:0; width:min(940px,calc(100vw - 24px)); max-width:none; max-height:calc(100dvh - 26px);
-      box-shadow:0 12px 64px rgba(0,0,0,.26); overflow:auto; overscroll-behavior:contain; }
-    dialog::backdrop { background:rgba(0,0,0,.53); }
-    .dialog-head { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:17px 19px 13px;
-      position:sticky; top:0; z-index:1; background:var(--surface); border-bottom:1px solid var(--line); }
-    .dialog-head .close { width:42px; height:42px; padding:8px; border-radius:50%; }
+    /* The modal lives in the top layer; never size it to the dashboard card. */
+    dialog { color:var(--primary-text-color); background:var(--surface); padding:0;
+      overscroll-behavior:contain; }
+    dialog::backdrop { background:rgba(0,0,0,.62); }
+    .fleet-dialog { position:fixed; inset:0; margin:0; width:100vw; height:100vh; height:100dvh;
+      max-width:none; max-height:none; border:0; border-radius:0; overflow:hidden;
+      background:var(--primary-background-color,var(--surface)); }
+    .fleet-dialog[open] { display:flex; flex-direction:column; }
+    .dialog-head { display:flex; align-items:center; justify-content:space-between; gap:12px;
+      padding:clamp(10px,1.5vw,20px) clamp(12px,2vw,28px); flex:none;
+      padding-top:max(12px,env(safe-area-inset-top)); border-bottom:1px solid var(--line); }
+    .dialog-head h2 { font-size:clamp(19px,2vw,27px); letter-spacing:-.025em; }
+    .dialog-head .close { width:42px; height:42px; padding:8px; border-radius:50%;
+      background:color-mix(in srgb,var(--primary-text-color) 7%,transparent); flex:none; }
     .dialog-head .close span { display:none; }
-    .dialog-body { padding:16px 19px 19px; }
-    .dialog-body > .bulk { margin:0 0 15px; }
-    .details { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:13px; }
-    .robot-detail { border:1px solid var(--line); border-radius:16px; padding:12px; min-width:0; }
-    .detail-head { display:flex; align-items:center; gap:9px; justify-content:space-between; }
+    .dialog-body { padding:clamp(8px,1.3vw,18px) clamp(10px,2vw,28px);
+      padding-bottom:max(12px,env(safe-area-inset-bottom)); flex:1; min-height:0;
+      display:flex; flex-direction:column; gap:clamp(8px,1.2vw,14px); }
+    .dialog-body > .bulk { margin:0; flex:none; display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:6px; }
+    .dialog-body > .bulk button { white-space:nowrap; min-width:0; padding:6px; min-height:38px; }
+    .details { flex:1; min-height:0; display:grid;
+      grid-template-columns:repeat(var(--fleet-cols,2),minmax(0,1fr));
+      grid-template-rows:repeat(var(--fleet-rows,2),minmax(0,1fr)); gap:clamp(8px,1.2vw,16px); }
+    .robot-detail { background:var(--surface); border:1px solid var(--line); border-radius:16px;
+      padding:clamp(7px,1vw,13px); min-width:0; min-height:0; overflow:hidden;
+      display:flex; flex-direction:column; gap:6px; container:detail / inline-size; }
+    .detail-head { display:flex; align-items:center; gap:9px; justify-content:space-between; flex:none; }
+    .detail-head .robot { width:38px; height:38px; }
     .detail-info { flex:1; min-width:0; }
+    .detail-info h3 { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     .detail-info .status { font-size:12px; color:var(--muted); margin-top:3px; }
+    .robot-detail.active .status { color:var(--accent); }
+    .robot-detail.error .status { color:var(--error-color,#dc4848); }
     .detail-head .battery { font-size:13px; }
-    .map { margin:12px 0; height:clamp(140px,27vh,280px); border-radius:11px;
-      display:grid; place-items:center; overflow:hidden; background:transparent; }
-    .map img { width:100%; height:100%; object-fit:contain; min-height:0; display:block; }
-    .map .meta { text-align:center; padding:10px; }
-    .detail-actions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; margin-top:8px; }
-    .detail-actions button { min-width:0; font-size:12px; padding:6px 3px; background:var(--secondary-background-color,rgba(127,127,127,.12)); }
-    .detail-actions ha-icon { --mdc-icon-size:17px; }
-    .voice-open { margin-top:8px; width:100%; font-size:12px; color:var(--accent); }
-    .fanline { margin-top:8px; display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:12px; color:var(--muted); }
-    select { color:var(--primary-text-color); background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:5px 8px; max-width:65%; }
-    @media (max-width:570px) {
-      ha-card { padding:12px; } .tile { padding:7px 6px; }
-      dialog { width:calc(100vw - 14px); max-height:calc(100dvh - 14px); border-radius:15px; }
-      .dialog-head { padding:12px; } .dialog-body { padding:12px; } .details { gap:9px; }
-      .robot-detail { padding:9px; } .detail-head { gap:5px; } .detail-head .robot { width:28px; height:28px; }
-      .detail-head h3 { font-size:13px; }
-      .detail-actions { grid-template-columns:1fr 1fr; } .detail-actions button:first-child { grid-column:1/-1; }
-      .map { height:clamp(120px,22vh,210px); } .fanline { display:none; }
+    .map { flex:1; min-height:0; position:relative; border-radius:9px; display:grid; place-items:center;
+      overflow:hidden; background:color-mix(in srgb,var(--primary-text-color) 3%,transparent); }
+    .map img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; display:block; }
+    .map .meta { text-align:center; padding:4px; }
+    .detail-actions { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:5px; flex:none; }
+    .detail-actions button { min-width:0; min-height:35px; font-size:12px; padding:5px 3px; gap:4px;
+      background:color-mix(in srgb,var(--primary-text-color) 6%,transparent); }
+    .no-locate .detail-actions {grid-template-columns:repeat(3,minmax(0,1fr))}
+    .detail-actions button:first-child:not(:disabled) { color:var(--accent);
+      background:color-mix(in srgb,var(--accent) 12%,transparent); font-weight:600; }
+    .detail-actions ha-icon { --mdc-icon-size:18px; }
+    .detail-options { display:flex; align-items:center; justify-content:space-between; gap:8px; flex:none; }
+    .voice-open { min-height:30px; font-size:12px; color:var(--accent); padding:3px 6px; margin-left:auto; }
+    .fanline { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); min-width:0; }
+    select { color:var(--primary-text-color); background:var(--surface); border:1px solid var(--line);
+      border-radius:8px; padding:4px 6px; max-width:100%; min-width:0; }
+    .fleet-pages { flex:none; display:flex; align-items:center; justify-content:center; gap:10px; }
+    .fleet-pages button { min-height:32px; border:1px solid var(--line); padding:2px 8px; }
+    .dialog-body > .feedback { flex:none; margin:0; max-height:2.8em; overflow:auto; }
+    .cleaning .robot-image { animation:vacuum-clean 2.4s ease-in-out infinite; }
+    @keyframes vacuum-clean { 0%,100% {transform:translate(-1px,0) rotate(-8deg)}
+      25% {transform:translate(2px,-2px) rotate(5deg)} 50% {transform:translate(0,2px) rotate(11deg)}
+      75% {transform:translate(-2px,1px) rotate(-3deg)} }
+    @media(prefers-reduced-motion:reduce) {.cleaning .robot-image {animation:none}}
+    @container detail (max-width:290px) {
+      .detail-actions button span {display:none} .detail-actions button {min-height:34px}
+      .detail-head .robot {width:30px;height:30px} .detail-head h3 {font-size:13px}
+      .voice-open span {display:none} .fanline {gap:4px}
     }
-    @media (max-width:350px) { .details { grid-template-columns:1fr; } }
+    @media(max-width:570px) {
+      ha-card {padding:12px} .tile {padding:7px 6px}
+      .dialog-body > .bulk button {font-size:11px;gap:4px}
+      .dialog-body > .bulk ha-icon {--mdc-icon-size:16px}
+    }
+    @media(max-height:600px) {
+      .dialog-head {padding-block:7px} .dialog-head .close {width:36px;height:36px;min-height:36px}
+      .robot-detail {gap:4px;padding:7px} .detail-head .robot {width:31px;height:31px}
+      .detail-actions button {min-height:32px} .voice-open {min-height:28px}
+      .dialog-body {gap:7px;padding-block:7px} .dialog-body > .bulk button {min-height:34px}
+    }
+    @media(max-height:400px) {
+      .dialog-head .summary {display:none} .dialog-head {padding-block:4px}
+      .dialog-body {gap:5px}
+    }
   `;
 
   class ValetudoHACard extends HTMLElement {
@@ -212,6 +254,8 @@
       this._bulkBusy = false;
       this._lastSignature = "";
       this._feedback = "";
+      this._detailPage = 0;
+      this._resizeFleet = () => this._layoutFleet();
     }
 
     static getStubConfig() { return {type:"custom:valetudoha-card"}; }
@@ -260,7 +304,7 @@
       this._compactFeedback.setAttribute("role","status");
       this._card.append(header,this._grid,this._empty,this._compactFeedback);
 
-      this._dialog = el("dialog");
+      this._dialog = el("dialog","fleet-dialog");
       this._dialog.setAttribute("aria-label","All ValetudoHA vacuums");
       const dialogHeader = el("div","dialog-head");
       const dialogHeading = el("div");
@@ -276,7 +320,13 @@
       this._dialogEmpty = el("p","empty","No ValetudoHA robots found.");
       this._detailFeedback = el("p","feedback");
       this._detailFeedback.setAttribute("role","status");
-      body.append(this._detailBulk.node,this._detailGrid,this._dialogEmpty,this._detailFeedback);
+      this._pageBar=el("nav","fleet-pages");
+      this._pagePrev=button("Previous","mdi:chevron-left","",()=>{this._detailPage--;this._layoutFleet();});
+      this._pageNext=button("Next","mdi:chevron-right","",()=>{this._detailPage++;this._layoutFleet();});
+      this._pageLabel=el("span","meta");this._pageLabel.setAttribute("aria-live","polite");
+      this._pageBar.append(this._pagePrev,this._pageLabel,this._pageNext);
+      this._pageBar.hidden=true;
+      body.append(this._detailBulk.node,this._detailGrid,this._dialogEmpty,this._pageBar,this._detailFeedback);
       this._dialog.append(dialogHeader,body);
       this._dialog.addEventListener("click", event => {
         if (event.target !== this._dialog) return;
@@ -285,6 +335,7 @@
           this._dialog.close();
       });
       this._dialog.addEventListener("close", () => {
+        window.removeEventListener?.("resize",this._resizeFleet);
         this._details.clear();
         this._detailGrid.replaceChildren();
         this._lastSignature = "";
@@ -305,9 +356,35 @@
 
     _showDialog() {
       if (!this._dialog.open) {
+        this._detailPage=0;
         this._dialog.showModal();
+        window.addEventListener?.("resize",this._resizeFleet);
         this._render(true);
       }
+    }
+
+    _layoutFleet() {
+      if (!this._dialog?.open) return;
+      const w=window.innerWidth||1024,h=window.innerHeight||768,n=this._robots.length;
+      const maxCols=Math.max(1,Math.min(4,Math.floor((w-24)/225)));
+      const maxRows=Math.max(1,Math.min(w<580?2:3,Math.floor((h-138)/(h<600?155:205))));
+      const preferred=w>=1450||(w>=1200&&h<660)?4:w>=650?2:1;
+      const cols=Math.max(1,Math.min(n||1,maxCols,Math.max(preferred,Math.ceil(Math.min(n,4)/maxRows))));
+      const rows=Math.max(1,Math.min(maxRows,Math.ceil(n/cols)));
+      const perPage=rows*cols,pages=Math.max(1,Math.ceil(n/perPage));
+      this._detailPage=Math.max(0,Math.min(this._detailPage,pages-1));
+      this._detailGrid.style.setProperty("--fleet-cols",String(cols));
+      this._detailGrid.style.setProperty("--fleet-rows",String(rows));
+      this._robotPageSize=perPage;
+      this._robots.forEach((r,i)=>{
+        const d=this._details.get(r.id);
+        if(d)d.node.hidden=Math.floor(i/perPage)!==this._detailPage;
+      });
+      this._pageBar.hidden=pages<=1;
+      this._pagePrev.disabled=this._detailPage===0;
+      this._pageNext.disabled=this._detailPage>=pages-1;
+      this._pageLabel.textContent=(this._detailPage+1)+" / "+pages;
+      this._detailGrid.hidden=n===0;
     }
 
     _battery(percentage) {
@@ -357,7 +434,8 @@
       });
       const stop=button("Stop","mdi:stop","",()=>this._call("stop",id));
       const dock=button("Dock","mdi:home","",()=>this._call("return_to_base",id));
-      actions.append(play,stop,dock);
+      const locate=button("Locate","mdi:volume-high","",()=>this._call("locate",id));
+      actions.append(play,stop,dock,locate);
       const fanline=el("label","fanline","Suction");
       const fan=el("select");
       fan.addEventListener("change",()=>this._call("set_fan_speed",id,{fan_speed:fan.value}));
@@ -366,12 +444,13 @@
         const r=this._robots.find(x=>x.id===id);
         if(!r)return;
         try {
-          const {openVoiceManager}=await import("/valetudoha/voice-manager.js?v=0.1.7");
+          const {openVoiceManager}=await import("/valetudoha/voice-manager.js?v=0.1.8");
           await openVoiceManager(this.shadowRoot,()=>this._hass,r);
         } catch(e) { this._feedback=e.message||"Could not open voice manager";this._render(true); }
       });
-      node.append(head,map,actions,fanline,voice);
-      return {node,name,status,battery,map,img,mapMessage,play,stop,dock,fanline,fan,voice,lastMap:null};
+      const options=el("div","detail-options");options.append(fanline,voice);
+      node.append(head,map,actions,options);
+      return {node,name,status,battery,map,img,mapMessage,play,stop,dock,locate,options,fanline,fan,voice,lastMap:null};
     }
 
     _setButton(b,text,ico) {
@@ -386,6 +465,7 @@
       if (action==="pause") return robot.state==="cleaning";
       if (action==="stop") return moving.has(robot.state) || robot.state==="paused";
       if (action==="return_to_base") return !["docked","charging","returning"].includes(robot.state);
+      if (action==="locate") return robot.locateSupported;
       if (action==="set_fan_speed") return robot.fan.length>0;
       return false;
     }
@@ -411,6 +491,7 @@
         if (!t) { t=this._makeTile(r.id);this._tiles.set(r.id,t); }
         if (this._grid.children[i]!==t.node) this._grid.insertBefore(t.node,this._grid.children[i]||null);
         t.node.classList.toggle("active",moving.has(r.state));
+        t.node.classList.toggle("cleaning",r.state==="cleaning");
         t.node.classList.toggle("error",r.state==="error");
         const fullName=displayName(r,this._config);
         t.name.textContent=displayName(r,this._config,true);
@@ -445,6 +526,7 @@
         if (!d) {d=this._makeDetail(r.id);this._details.set(r.id,d);}
         if (this._detailGrid.children[i]!==d.node) this._detailGrid.insertBefore(d.node,this._detailGrid.children[i]||null);
         d.node.classList.toggle("active",moving.has(r.state));
+        d.node.classList.toggle("cleaning",r.state==="cleaning");
         d.node.classList.toggle("error",r.state==="error");
         const name=displayName(r,this._config);
         d.name.textContent=name;
@@ -455,6 +537,11 @@
         d.play.disabled=!this._can(r,pause?"pause":"start");
         d.stop.disabled=!this._can(r,"stop");
         d.dock.disabled=!this._can(r,"return_to_base");
+        d.locate.hidden=!r.locateSupported;
+        d.locate.disabled=!this._can(r,"locate");
+        d.locate.setAttribute("aria-label","Locate "+name);
+        d.locate.title="Play location sound on "+name;
+        d.node.classList.toggle("no-locate",!r.locateSupported);
         d.play.setAttribute("aria-label",(pause?"Pause ":"Start ")+name);
         d.stop.setAttribute("aria-label","Stop "+name);
         d.dock.setAttribute("aria-label","Return "+name+" to dock");
@@ -478,6 +565,7 @@
         d.fan.disabled=!this._can(r,"set_fan_speed");
         d.voice.hidden=!(r.voiceSupported||r.sshSupported)||this._hass?.user?.is_admin!==true;
         d.voice.disabled=offline.has(r.state);
+        d.options.hidden=d.fanline.hidden && d.voice.hidden;
       }
     }
 
@@ -515,6 +603,7 @@
       this._grid.style.setProperty("--small-columns",String(Math.min(this._config.columns,2)));
       this._syncTiles();
       this._syncDetails();
+      this._layoutFleet();
       this._syncBulk(this._detailBulk);
       this._compactFeedback.textContent=this._feedback;
       this._detailFeedback.textContent=this._feedback;

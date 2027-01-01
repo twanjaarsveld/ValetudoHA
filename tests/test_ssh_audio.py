@@ -1,6 +1,8 @@
 """An in-process authenticated SSH server (no actual robots or private keys)."""
 import asyncio
 import io
+import subprocess
+import tempfile
 import sys
 import types
 import unittest
@@ -39,7 +41,7 @@ class SSHTests(unittest.IsolatedAsyncioTestCase):
         async def handler(proc):
             try:
                 cmd=proc.command
-                if cmd.startswith('if [ -x /usr/bin/uart_test ]'):
+                if cmd.startswith('test -d /mnt/data/rockrobo/sounds'):
                     proc.exit(0)
                 elif cmd.startswith('cd '):
                     proc.stdout.write(b'start.wav\ncharging.wav\n');proc.exit(0)
@@ -55,7 +57,7 @@ class SSHTests(unittest.IsolatedAsyncioTestCase):
                             self.sounds[n]=data;proc.exit(0);return
                     proc.exit(1)
                 elif cmd.startswith('umask 077'):
-                    self.played.append(await proc.stdin.read());proc.exit(0)
+                    self.played.append(await proc.stdin.read());proc.stdout.write(b"VALHA:PLAYER:uart_test:0\n");proc.exit(0)
                 else: proc.exit(1)
             except Exception:
                 proc.exit(1)
@@ -82,6 +84,11 @@ class SSHTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sounds,{'start.wav':wav_data(9),'charging.wav':wav_data(2)})
         await ssh_audio.play(self.coordinator,self.settings,wav_data(3))
         self.assertEqual(self.played,[wav_data(3)])
+        large = io.BytesIO()
+        with wave.open(large,'wb') as out:
+            out.setnchannels(1);out.setsampwidth(2);out.setframerate(16000);out.writeframes(bytes(16000*2*15))
+        await ssh_audio.play(self.coordinator,self.settings,large.getvalue())
+        self.assertEqual(self.played[-1],large.getvalue())
 
     async def test_reject_wrong_host_and_path(self):
         with self.assertRaises(asyncssh.HostKeyNotVerifiable):
@@ -89,3 +96,38 @@ class SSHTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await ssh_audio.replace_sound(self.coordinator,self.settings,'../foo.wav',wav_data(1))
         self.assertEqual(self.sounds,{'start.wav':wav_data(1),'charging.wav':wav_data(2)})
+
+
+class PlaybackShellTests(unittest.TestCase):
+    def test_player_fallback_and_cleanup(self):
+        # Execute the very shell script used on the S5 (not just a mocked SSH response).
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d); first=root/'sox'; second=root/'uart_test'; tmp=root/'recording.wav'
+            first.write_text('#!/bin/sh\necho "Device or resource busy" >&2\nexit 1\n');first.chmod(0o700)
+            second.write_text('#!/bin/sh\n[ "$1" = "-e" ] && [ -s "$2" ]\n');second.chmod(0o700)
+            data=wav_data(7)
+            players=(("sox",str(first),("{file}","-d")),("uart_test",str(second),("-e","{file}")))
+            with patch.object(ssh_audio,'PLAYERS',players):
+                result=subprocess.run(['sh','-c',ssh_audio._player_script(str(tmp),len(data))],input=data,capture_output=True)
+            self.assertEqual(result.returncode,0)
+            self.assertIn(b'VALHA:PLAYER:sox:1',result.stdout)
+            self.assertIn(b'VALHA:PLAYER:uart_test:0',result.stdout)
+            self.assertFalse(tmp.exists())
+
+    def test_missing_player_and_failed_transfer_are_reported(self):
+        with tempfile.TemporaryDirectory() as d:
+            tmp=Path(d)/'audio.wav';data=wav_data(1)
+            with patch.object(ssh_audio,'PLAYERS',()):
+                result=subprocess.run(['sh','-c',ssh_audio._player_script(str(tmp),len(data))],input=data,capture_output=True)
+                self.assertEqual(result.returncode,43)
+                with self.assertRaisesRegex(ssh_audio.PlaybackError,'No supported audio player'):
+                    ssh_audio._playback_result(types.SimpleNamespace(exit_status=result.returncode,stdout=result.stdout,stderr=result.stderr))
+                result=subprocess.run(['sh','-c',ssh_audio._player_script(str(tmp),len(data)+1)],input=data,capture_output=True)
+                self.assertEqual(result.returncode,42)
+                self.assertFalse(tmp.exists())
+
+    def test_specific_errors_do_not_echo_remote_output(self):
+        result=types.SimpleNamespace(exit_status=44,stdout=b'VALHA:PLAYER:uart_test:1\nprivate_key=secret',stderr=b'private_key=secret; Device or resource busy')
+        with self.assertRaises(ssh_audio.PlaybackError) as err:
+            ssh_audio._playback_result(result)
+        self.assertIn('uart_test exit 1',str(err.exception));self.assertIn('busy',str(err.exception));self.assertNotIn('secret',str(err.exception))

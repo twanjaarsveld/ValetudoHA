@@ -53,6 +53,7 @@ class ValetudoVacuum(RobotEntity, StateVacuumEntity):
         map_id = registry.async_get_entity_id("image", DOMAIN, f"{self.coordinator.info.system_id}_map")
         return {key: data.get(key) for key in ("status", "status_flag", "battery_flag")} | {
             "valetudoha": True,
+            "valetudoha_locate_supported": LOCATE in self.coordinator.info.capabilities,
             "valetudoha_battery": data.get("battery"),
             "valetudoha_map": map_id,
             "valetudoha_voice_supported": voice_supported(self.coordinator.info),

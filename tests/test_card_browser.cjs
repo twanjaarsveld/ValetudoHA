@@ -5,7 +5,7 @@ const path=require("node:path");
 const { chromium }=require("playwright");
 
 test("fleet card renders and operates in desktop and phone layouts", async () => {
-  const browser=await chromium.launch({headless:true});
+  const browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,args:["--no-sandbox","--disable-dev-shm-usage"]}:{})});
   try {
     const page=await browser.newPage({viewport:{width:1000,height:840}});
     const errors=[];
@@ -18,6 +18,11 @@ test("fleet card renders and operates in desktop and phone layouts", async () =>
         const action=url.pathname.split('/').pop();
         const request=route.request();
         const result={ssh_status:{configured:false},ssh_probe:{public_key:"test-host",fingerprint:"SHA256:test"},ssh_save:{configured:true,fingerprint:"SHA256:test"},sounds:{sounds:["start.wav","charging.wav"]},play:{message:"Audio playback finished"}}[action];
+        if(action==="play") {
+          const audio=request.postDataBuffer();
+          assert.equal(audio.subarray(0,4).toString(),"RIFF");
+          assert.equal(audio.readUInt32LE(24),16000);
+        }
         if(action==="ssh_save") {
           assert.equal(url.searchParams.get("entity_id"),"vacuum.s5_1");
           assert.equal(request.postDataJSON().private_key,"test-key\n");
@@ -43,10 +48,11 @@ test("fleet card renders and operates in desktop and phone layouts", async () =>
         const id="vacuum.s5_"+i;
         const image="image.s5_"+i+"_map";
         const state=i===2?"cleaning":i===4?"unavailable":"docked";
-        window.hass.states[id]={state,attributes:{friendly_name:name,status:state,valetudoha:true,valetudoha_battery:100-i*3,valetudoha_map:image}};
+        window.hass.states[id]={state,attributes:{friendly_name:name,status:state,valetudoha:true,valetudoha_battery:100-i*3,valetudoha_map:image,valetudoha_locate_supported:true,fan_speed_list:["low","medium","high"],fan_speed:"medium"}};
         if(i===1)Object.assign(window.hass.states[id].attributes,{valetudoha_voice_supported:true,valetudoha_ssh_supported:true,valetudoha_voice_status:{language:"va",status:"idle"}});
         window.hass.states[image]={state:"2027-01-01T10:00:00+00:00",attributes:{access_token:"test"}};
       }
+      window.hass.states["tts.example"]={state:"ready",attributes:{friendly_name:"Example TTS"}};
       window.hass.states["vacuum.legacy_mqtt"]={state:"docked",attributes:{friendly_name:"Legacy MQTT"}};
       window.hass.states["automation.automatic_vacuum_2"]={state:"on"};
       const card=document.createElement("valetudoha-card");
@@ -59,6 +65,11 @@ test("fleet card renders and operates in desktop and phone layouts", async () =>
     assert.equal(await card.locator(".tile").count(),4);
     assert.equal(await card.locator("ha-card .bulk").count(),0);
     assert.equal(await card.locator(".tile .quick").count(),4);
+    assert.equal(await card.locator(".tile.cleaning").count(),1);
+    assert.equal(await card.locator(".tile.cleaning .robot-image").evaluate(el=>getComputedStyle(el).animationName),"vacuum-clean");
+    await page.emulateMedia({reducedMotion:"reduce"});
+    assert.equal(await card.locator(".tile.cleaning .robot-image").evaluate(el=>getComputedStyle(el).animationName),"none");
+    await page.emulateMedia({reducedMotion:"no-preference"});
     await page.waitForFunction(()=>[...window.fleetCard.shadowRoot.querySelectorAll(".tile .robot-image")]
       .every(img=>img.complete && img.naturalWidth===256));
     await card.getByRole("button",{name:"Start Roborock S5 1",exact:true}).click();
@@ -83,23 +94,61 @@ test("fleet card renders and operates in desktop and phone layouts", async () =>
     await card.locator("dialog").getByRole("button",{name:"Start all",exact:true}).click();
     calls=await page.evaluate(()=>window.calls);
     assert.deepEqual(calls.slice(1).map(x=>x[3].entity_id).sort(),["vacuum.s5_1","vacuum.s5_3"]);
+    await card.getByRole("button",{name:"Locate Roborock S5 1",exact:true}).click();
+    assert.deepEqual((await page.evaluate(()=>window.calls)).at(-1),["vacuum","locate",{}, {entity_id:"vacuum.s5_1"}]);
+    assert.equal(await card.getByRole("button",{name:"Locate Roborock S5 4",exact:true}).isDisabled(),true);
+    for(const viewport of [{width:1280,height:720},{width:1024,height:600},{width:800,height:480}]){
+      await page.setViewportSize(viewport);
+      await page.waitForTimeout(100);
+      const geometry=await card.locator(".fleet-dialog").evaluate(node=>{
+        const bounds=node.getBoundingClientRect();
+        const robots=[...node.querySelectorAll(".robot-detail:not([hidden])")].map(r=>({card:r.getBoundingClientRect().toJSON(),map:r.querySelector(".map").getBoundingClientRect().toJSON(),buttons:r.querySelector(".detail-actions").getBoundingClientRect().toJSON(),options:r.querySelector(".detail-options").getBoundingClientRect().toJSON()}));
+        return {width:bounds.width,height:bounds.height,scroll:node.scrollHeight,client:node.clientHeight,robots};
+      });
+      assert.equal(geometry.robots.length,4,JSON.stringify(geometry));
+      assert.ok(Math.abs(geometry.width-viewport.width)<2 && Math.abs(geometry.height-viewport.height)<2,JSON.stringify(geometry));
+      assert.ok(geometry.scroll<=geometry.client+2,JSON.stringify(geometry));
+      for(const r of geometry.robots){
+        assert.ok(r.card.bottom<=viewport.height && r.card.right<=viewport.width,JSON.stringify(r));
+        assert.ok(r.map.height>=30 && r.buttons.bottom<=r.card.bottom && r.options.bottom<=r.card.bottom,JSON.stringify(r));
+      }
+    }
+    await page.setViewportSize({width:1024,height:600});
     await card.getByRole("button",{name:"Voice & sounds",exact:true}).click();
     const voice=card.locator(".voice-manager");
-    await voice.getByText("SSH key settings",{exact:true}).click();
+    assert.equal(await voice.getByRole("tab",{name:"Sounds",exact:true}).getAttribute("aria-selected"),"true");
+    assert.equal(await voice.getByText("Voice Pack Manager by Johannes Deml").count(),0);
+    const voiceGeometry=await voice.evaluate(node=>({height:node.clientHeight,scroll:node.scrollHeight,pane:node.querySelector(".voice-sounds").clientHeight,content:node.querySelector(".voice-sounds").scrollHeight}));
+    assert.ok(voiceGeometry.scroll<=voiceGeometry.height+2 && voiceGeometry.content<=voiceGeometry.pane+2,JSON.stringify(voiceGeometry));
+    await voice.getByRole("tab",{name:"SSH key settings",exact:true}).click();
     await voice.getByLabel("Private SSH key file").setInputFiles({name:"robot.id_rsa",mimeType:"text/plain",buffer:Buffer.from("test-key\n")});
     await voice.getByRole("button",{name:"Read robot host fingerprint",exact:true}).click();
     await voice.getByText("SHA256:test",{exact:true}).waitFor();
     await voice.getByLabel("I verified this host fingerprint").check();
     await voice.getByRole("button",{name:"Test & save key",exact:true}).click();
     await voice.getByText("SSH connected · SHA256:test",{exact:true}).waitFor();
+    await voice.getByRole("tab",{name:"Sounds",exact:true}).click();
     await voice.getByRole("button",{name:"Load sounds from robot",exact:true}).click();
     await voice.getByRole("combobox",{name:"Robot sound",exact:true}).selectOption("start.wav");
+    await voice.getByRole("tab",{name:"Upload",exact:true}).click();
+    // A one-second silent WAV exercises browser conversion and authenticated delivery.
+    const wav=Buffer.alloc(44+16000*2);
+    wav.write("RIFF",0);wav.writeUInt32LE(wav.length-8,4);wav.write("WAVEfmt ",8);wav.writeUInt32LE(16,16);
+    wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(16000,24);wav.writeUInt32LE(32000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write("data",36);wav.writeUInt32LE(wav.length-44,40);
+    await voice.getByLabel("Upload audio").setInputFiles({name:"test.wav",mimeType:"audio/wav",buffer:wav});
+    await voice.getByRole("button",{name:"Speak on robot",exact:true}).click();
+    await voice.getByText("Audio playback finished",{exact:true}).waitFor();
     await voice.getByRole("button",{name:"Close",exact:true}).click();
     await voice.waitFor({state:"detached"});
     await page.setViewportSize({width:390,height:844});
-    const layout=await card.locator("dialog").evaluate(node=>({scroll:node.scrollWidth,client:node.clientWidth,visible:node.open}));
+    await page.waitForTimeout(100);
+    const layout=await card.locator("dialog").evaluate(node=>({scroll:node.scrollWidth,client:node.clientWidth,vertical:node.scrollHeight,height:node.clientHeight,visible:node.open}));
     assert.equal(layout.visible,true);
     assert.ok(layout.scroll<=layout.client+2,JSON.stringify(layout));
+    assert.ok(layout.vertical<=layout.height+2,JSON.stringify(layout));
+    assert.equal(await card.locator(".robot-detail:visible").count(),2);
+    await card.getByRole("button",{name:"Next",exact:true}).click();
+    assert.equal(await card.locator(".robot-detail:visible h3").first().textContent(),"Roborock S5 3");
     await card.getByRole("button",{name:"Close fleet"}).click();
     assert.equal(await card.locator("dialog").evaluate(node=>node.open),false);
     const compact=await card.locator("ha-card").evaluate(node=>({scroll:node.scrollWidth,client:node.clientWidth}));

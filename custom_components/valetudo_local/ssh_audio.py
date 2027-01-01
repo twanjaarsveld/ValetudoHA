@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+import re
+import shlex
 from urllib.parse import urlsplit
 
 import asyncssh
@@ -42,28 +44,94 @@ async def _connect(coordinator, settings):
         connect_timeout=10, login_timeout=10, encoding=None)
 
 
+# Fixed executable paths on S5 firmware variants. Alternatives are only used
+# when present, and no programs are installed or robot configuration changed.
+PLAYERS = (
+    ("sox", "/usr/bin/sox", ("{file}", "-d")),
+    ("aplay", "/usr/bin/aplay", ("-q", "{file}")),
+    ("aplay", "/bin/aplay", ("-q", "{file}")),
+    ("uart_test", "/usr/bin/uart_test", ("-e", "{file}")),
+    ("uart_test", "/opt/rockrobo/firmware/uart_test", ("-e", "{file}")),
+)
+
+
+class PlaybackError(ValueError):
+    """Safe, stage-specific playback error; no remote output or credentials."""
+
+
+def _player_script(path, size):
+    """Build a portable fixed shell command; all input audio travels via stdin."""
+    # Use numeric POSIX trap signals (some S5 firmware uses older BusyBox sh).
+    # The file is not a voice slot and is always removed, even after errors.
+    script = [
+        f"umask 077; p={shlex.quote(path)}; trap 'rm -f \"$p\"' 0 1 2 15",
+        'cat > "$p" || { printf "VALHA:UPLOAD_FAILED\\n"; exit 41; }',
+        f'[ "$(wc -c < "$p")" -eq {size} ] || {{ printf "VALHA:SIZE_MISMATCH\\n"; exit 42; }}',
+        'found=0',
+    ]
+    for name, executable, args in PLAYERS:
+        command = " ".join([shlex.quote(executable)] + ['"$p"' if arg == "{file}" else shlex.quote(arg) for arg in args])
+        script.append(
+            f'if [ -x {shlex.quote(executable)} ]; then found=1; '
+            f'{command} >&2; rc=$?; printf "VALHA:PLAYER:{name}:%s\\n" "$rc"; '
+            'if [ "$rc" -eq 0 ]; then exit 0; fi; fi'
+        )
+    script.append('if [ "$found" -eq 0 ]; then exit 43; else exit 44; fi')
+    return "; ".join(script)
+
+
+def _playback_result(result):
+    if result.exit_status == 0:
+        return
+    if result.exit_status == 41:
+        raise PlaybackError("The robot could not write the temporary WAV file (check available space in /tmp)")
+    if result.exit_status == 42:
+        raise PlaybackError("The WAV transfer was incomplete; try a shorter recording")
+    if result.exit_status == 43:
+        raise PlaybackError("No supported audio player found on the robot (sox, aplay or uart_test). Voice editing via SSH still works.")
+    # Only use known player names and numeric exit statuses from our own markers.
+    # Never echo arbitrary SSH stdout/stderr or any private audio content.
+    calls = re.findall(rb"^VALHA:PLAYER:(sox|aplay|uart_test):(\d{1,3})$", result.stdout or b"", re.M)
+    attempts = ", ".join(f"{name.decode()} exit {int(code)}" for name, code in calls)
+    stderr = (result.stderr or b"").lower()
+    hint = ""
+    if b"device or resource busy" in stderr or b"device busy" in stderr:
+        hint = " The robot audio device is busy; try when docked and silent."
+    elif b"permission denied" in stderr:
+        hint = " The firmware denied access to the audio device."
+    elif b"not found" in stderr or b"no such file" in stderr:
+        hint = " A required firmware audio component is missing."
+    elif b"invalid argument" in stderr or b"unsupported" in stderr:
+        hint = " The player rejected the audio format or device."
+    elif b"do not response signal" in stderr:
+        hint = " The firmware audio service did not respond."
+    if attempts:
+        raise PlaybackError(f"Robot rejected playback ({attempts}).{hint}")
+    raise PlaybackError(f"Robot audio command failed (exit {result.exit_status}).{hint}")
+
+
 async def check(coordinator, settings):
-    """Authenticate with the pinned key and detect the firmware's sound player."""
+    """Authenticate with the pinned key. Sound editing need not have a player."""
     async with asyncio.timeout(20):
         conn = await _connect(coordinator, settings)
         async with conn:
-            result = await conn.run("if [ -x /usr/bin/uart_test ] || [ -x /usr/bin/sox ]; then exit 0; else exit 1; fi", check=False, timeout=5)
+            result = await conn.run("test -d /mnt/data/rockrobo/sounds", check=False, timeout=5)
             if result.exit_status != 0:
-                raise ValueError("No supported sound player found on this robot")
+                raise ValueError("SSH authenticated, but the S5 active sounds directory was not found")
 
 
 async def play(coordinator, settings, wav):
     validate_wav(wav)
-    # Fixed command, unique temporary file, no user-controlled shell arguments.
     path = "/tmp/valetudoha-" + secrets.token_hex(16) + ".wav"
-    command = (f"umask 077; p='{path}'; trap 'rm -f \"$p\"' EXIT HUP INT TERM; "
-               'cat > "$p" || exit 1; '
-               'if [ -x /usr/bin/uart_test ]; then /usr/bin/uart_test -e "$p"; '
-               'elif [ -x /usr/bin/sox ]; then /usr/bin/sox "$p" -d; else exit 1; fi')
-    async with asyncio.timeout(60):
-        conn = await _connect(coordinator, settings)
-        async with conn:
-            await conn.run(command, input=wav, check=True, timeout=45)
+    command = _player_script(path, len(wav))
+    try:
+        async with asyncio.timeout(75):
+            conn = await _connect(coordinator, settings)
+            async with conn:
+                result = await conn.run(command, input=wav, check=False, timeout=65)
+                _playback_result(result)
+    except TimeoutError as exc:
+        raise PlaybackError("Robot playback timed out. Its audio service may be busy; try a short clip while docked.") from exc
 
 # S5's active sound directory, as also documented by Johannes Deml.
 SOUND_DIR = "/mnt/data/rockrobo/sounds"
