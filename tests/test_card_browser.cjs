@@ -78,7 +78,33 @@ test("fleet card renders and operates in desktop and phone layouts", async () =>
     assert.deepEqual(quickCalls.map(x=>[x[1],x[3].entity_id]),[
       ["start","vacuum.s5_1"],["return_to_base","vacuum.s5_2"]]);
     await page.evaluate(()=>{window.calls.length=0;});
-    await card.getByRole("button",{name:"Open all vacuum controls"}).click();
+    // Mixed states cause an OFF action only, never restart an idle robot.
+    const power=card.locator(".power");
+    assert.equal(await power.getAttribute("aria-pressed"),"true");
+    await power.click();
+    assert.deepEqual((await page.evaluate(()=>window.calls)).map(x=>[x[1],x[3].entity_id]),[["return_to_base","vacuum.s5_2"]]);
+    await page.evaluate(()=>{
+      window.calls.length=0;
+      const r=window.hass.states["vacuum.s5_2"];r.state=r.attributes.status="docked";window.fleetCard.hass=window.hass;
+    });
+    assert.equal(await power.getAttribute("aria-pressed"),"false");
+    await power.click();
+    assert.deepEqual((await page.evaluate(()=>window.calls)).map(x=>[x[1],x[3].entity_id]),[["start","vacuum.s5_1"],["start","vacuum.s5_2"],["start","vacuum.s5_3"]]);
+    await page.evaluate(()=>{
+      window.calls.length=0;
+      const r=window.hass.states["vacuum.s5_2"];r.state=r.attributes.status="cleaning";window.fleetCard.hass=window.hass;
+    });
+    await card.getByRole("button",{name:"Open Roborock S5 1",exact:true}).click();
+    assert.equal(await card.locator(".robot-detail").count(),1);
+    assert.equal(await card.locator(".robot-detail h3").textContent(),"Roborock S5 1");
+    assert.equal(await card.locator(".dialog-body .bulk").isVisible(),false);
+    await card.getByRole("button",{name:"Expand map for Roborock S5 1"}).click();
+    assert.equal(await card.locator(".detail-actions").isVisible(),false);
+    const mapSize=await card.locator(".robot-detail .map").boundingBox();
+    assert.ok(mapSize.height>700,JSON.stringify(mapSize));
+    await card.getByRole("button",{name:"Exit full-screen map for Roborock S5 1"}).click();
+    assert.equal(await card.locator(".detail-actions").isVisible(),true);
+    await card.getByRole("button",{name:"Back to all vacuums"}).click();
     assert.equal(await card.locator(".robot-detail").count(),4);
     await card.locator(".robot-detail .map img").first().waitFor({state:"visible"});
     const img=card.locator(".robot-detail .map img").first();
@@ -114,7 +140,14 @@ test("fleet card renders and operates in desktop and phone layouts", async () =>
       }
     }
     await page.setViewportSize({width:1024,height:600});
-    await card.getByRole("button",{name:"Voice & sounds",exact:true}).click();
+    await page.evaluate(()=>{window.hass.user={is_admin:false};window.fleetCard.hass=window.hass;});
+    const voiceButton=card.getByRole("button",{name:"Voice & sounds",exact:true});
+    assert.equal(await voiceButton.isVisible(),true);
+    await voiceButton.click();
+    assert.match(await card.locator(".dialog-body .feedback").textContent(),/administrator account/);
+    assert.equal(await card.locator(".voice-manager").count(),0);
+    await page.evaluate(()=>{window.hass.user={is_admin:true};window.fleetCard.hass=window.hass;});
+    await voiceButton.click();
     const voice=card.locator(".voice-manager");
     assert.equal(await voice.getByRole("tab",{name:"Sounds",exact:true}).getAttribute("aria-selected"),"true");
     assert.equal(await voice.getByText("Voice Pack Manager by Johannes Deml").count(),0);
@@ -171,6 +204,13 @@ test("fleet card renders and operates in desktop and phone layouts", async () =>
     assert.equal(await card.locator(".tile .quick").first().isVisible(),false);
     await editor.getByRole("checkbox",{name:"Fleet summary",exact:true}).uncheck();
     assert.equal(await card.locator("ha-card .summary").isVisible(),false);
+    await editor.getByRole("checkbox",{name:"Fleet power button",exact:true}).uncheck();
+    assert.equal(await power.isVisible(),false);
+    await editor.getByRole("checkbox",{name:"Fleet power button",exact:true}).check();
+    await editor.getByRole("combobox",{name:"Power button: switch off",exact:true}).selectOption("stop");
+    await page.evaluate(()=>{window.calls.length=0;});
+    await power.click();
+    assert.deepEqual((await page.evaluate(()=>window.calls)).map(x=>[x[1],x[3].entity_id]),[["stop","vacuum.s5_2"]]);
     await editor.getByRole("combobox",{name:"Columns",exact:true}).selectOption("1");
     assert.equal(await card.locator(".tiles").evaluate(el=>el.style.getPropertyValue("--columns")),"1");
     assert.deepEqual(errors,[]);

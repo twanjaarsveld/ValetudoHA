@@ -11,6 +11,7 @@
     title: "Vacuums", columns: 2, show_title: true, show_summary: true,
     show_icon: true, show_names: true, short_names: true, show_status: true,
     show_battery: true, show_quick_actions: true, show_maps: true,
+    show_power: true, power_off_action: "return_to_base",
   };
   const labels = {
     cleaning: "Cleaning", returning: "Returning", docked: "Docked",
@@ -20,6 +21,7 @@
   };
   const cleanable = new Set(["idle", "docked", "charging", "paused", "off"]);
   const moving = new Set(["cleaning", "returning", "manual_control", "on"]);
+  const powerActive = state => moving.has(state) || state==="paused";
   const offline = new Set(["unavailable", "unknown"]);
   const label = (state) => labels[state] || state.replaceAll("_", " ");
   const el = (tag, cls, txt) => {
@@ -121,6 +123,12 @@
     h2 { font-size:19px; font-weight:600; line-height:1.3; }
     h3 { font-size:15px; font-weight:600; line-height:1.3; overflow-wrap:anywhere; }
     .summary, .meta { color:var(--muted); font-size:12px; line-height:1.4; }
+    .header > div:first-child {min-width:0;overflow-wrap:anywhere}
+    .header-actions {margin-left:auto;display:flex;align-items:center;gap:4px;flex:none}
+    .power {width:40px;height:40px;padding:7px;flex:none;border-radius:50%;
+      background:color-mix(in srgb,var(--primary-text-color) 7%,transparent);color:var(--muted)}
+    .power span {display:none} .power ha-icon {--mdc-icon-size:24px}
+    .power.on {color:var(--accent);background:color-mix(in srgb,var(--accent) 15%,transparent)}
     .open { margin-left:auto; flex-direction:row-reverse; color:var(--accent); font-weight:600; white-space:nowrap; padding:5px 3px 5px 8px; }
     .tiles { display:grid; grid-template-columns:repeat(var(--columns,2),minmax(0,1fr)); gap:8px; }
     .tile { display:flex; align-items:center; gap:4px; min-width:0; padding:7px 8px; border-radius:12px;
@@ -151,7 +159,7 @@
       .tiles { grid-template-columns:repeat(var(--small-columns,2),minmax(0,1fr)); }
     }
     @container fleet (max-width:275px) {
-      .tiles { grid-template-columns:1fr; }
+      .header-actions .open span {display:none} .tiles { grid-template-columns:1fr; }
     }
     .battery { display:flex; gap:4px; align-items:center; font-size:12px; color:var(--muted); white-space:nowrap; }
     .battery ha-icon { --mdc-icon-size:16px; }
@@ -201,6 +209,24 @@
       overflow:hidden; background:color-mix(in srgb,var(--primary-text-color) 3%,transparent); }
     .map img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; display:block; }
     .map .meta { text-align:center; padding:4px; }
+    .map-expand {position:absolute;right:5px;bottom:5px;z-index:1;min-width:32px;min-height:32px;
+      padding:5px;border:1px solid var(--line);background:var(--surface);border-radius:8px}
+    .map-expand span {display:none}
+    .dialog-nav {display:flex;gap:6px;align-items:center;flex:none}
+    .dialog-nav .back-fleet {color:var(--accent);font-weight:600;white-space:nowrap}
+    .single .robot-detail {padding:clamp(8px,1.3vw,18px);gap:10px}
+    .single .detail-head .robot {width:42px;height:42px}
+    .single .detail-actions button {min-height:44px;font-size:14px}
+    .single .detail-options {justify-content:flex-end}
+    .single .fanline {margin-right:auto}
+    .single .voice-open {min-height:40px;font-size:13px;border:1px solid var(--line);padding:6px 12px}
+    .map-only .robot-detail {border:0;padding:0;background:transparent}
+    .map-only .robot-detail .detail-head,.map-only .detail-actions,.map-only .detail-options {display:none}
+    .map-only .dialog-body {padding:5px}
+    .map-only .dialog-head {padding-block:5px}
+    .voice-open.locked {color:var(--muted)}
+    @media(max-width:420px) {.header-actions .open span{display:none}.single .detail-actions button {font-size:12px;min-height:40px}.dialog-nav .back-fleet span{display:none}}
+
     .detail-actions { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:5px; flex:none; }
     .detail-actions button { min-width:0; min-height:35px; font-size:12px; padding:5px 3px; gap:4px;
       background:color-mix(in srgb,var(--primary-text-color) 6%,transparent); }
@@ -224,7 +250,7 @@
     @container detail (max-width:290px) {
       .detail-actions button span {display:none} .detail-actions button {min-height:34px}
       .detail-head .robot {width:30px;height:30px} .detail-head h3 {font-size:13px}
-      .voice-open span {display:none} .fanline {gap:4px}
+      .voice-open {font-size:11px;padding-inline:3px;white-space:normal;line-height:1.15} .fanline {gap:4px}
     }
     @media(max-width:570px) {
       ha-card {padding:12px} .tile {padding:7px 6px}
@@ -255,6 +281,8 @@
       this._lastSignature = "";
       this._feedback = "";
       this._detailPage = 0;
+      this._selectedRobot = null;
+      this._mapOnly = false;
       this._resizeFleet = () => this._layoutFleet();
     }
 
@@ -269,6 +297,7 @@
       if (config.columns !== undefined && (!Number.isInteger(config.columns) || config.columns < 1 || config.columns > 4)) {
         throw new Error("columns must be an integer from 1 to 4.");
       }
+      if (config.power_off_action !== undefined && !["return_to_base","stop"].includes(config.power_off_action)) throw new Error("Invalid fleet power off action.");
       if (config.names !== undefined && (!config.names || typeof config.names !== "object" || Array.isArray(config.names))) {
         throw new Error("names must map robot entity IDs to display names.");
       }
@@ -297,7 +326,9 @@
       heading.append(this._title,this._summary);
       this._open = button("Fleet","mdi:chevron-right","open",() => this._showDialog());
       this._open.setAttribute("aria-label","Open all vacuum controls");
-      header.append(heading,this._open);
+      this._power=button("Start all vacuums","mdi:power","power",()=>this._togglePower());
+      const headerActions=el("div","header-actions");headerActions.append(this._power,this._open);
+      header.append(heading,headerActions);
       this._grid = el("div","tiles");
       this._empty = el("p","empty","No ValetudoHA robots found.");
       this._compactFeedback = el("p","feedback");
@@ -311,9 +342,13 @@
       this._dialogTitle = el("h2","", "Vacuums");
       this._dialogSummary = el("p","summary");
       dialogHeading.append(this._dialogTitle,this._dialogSummary);
-      const close = button("Close","mdi:close","close",() => this._dialog.close());
-      close.setAttribute("aria-label","Close fleet");
-      dialogHeader.append(dialogHeading,close);
+      this._close = button("Close","mdi:close","close",() => this._dialog.close());
+      this._close.setAttribute("aria-label","Close fleet");
+      this._backFleet=button("Fleet","mdi:view-grid-outline","back-fleet",()=>this._showDialog());
+      this._backFleet.setAttribute("aria-label","Back to all vacuums");
+      this._backFleet.hidden=true;
+      const nav=el("div","dialog-nav");nav.append(this._backFleet,this._close);
+      dialogHeader.append(dialogHeading,nav);
       const body = el("div","dialog-body");
       this._detailBulk = this._makeBulk();
       this._detailGrid = el("div","details");
@@ -336,10 +371,12 @@
       });
       this._dialog.addEventListener("close", () => {
         window.removeEventListener?.("resize",this._resizeFleet);
+        const focus=this._selectedRobot?this._tiles.get(this._selectedRobot)?.main:this._open;
+        this._selectedRobot=null;this._mapOnly=false;
         this._details.clear();
         this._detailGrid.replaceChildren();
         this._lastSignature = "";
-        this._open.focus();
+        (focus||this._open).focus();
       });
       this.shadowRoot.append(style,this._card,this._dialog);
     }
@@ -354,18 +391,26 @@
       return {node,start,stop,dock,auto};
     }
 
-    _showDialog() {
+    _showDialog(id=null,mapOnly=false) {
+      if(id!==null&&!this._robots.some(r=>r.id===id)) return;
+      this._selectedRobot=id;
+      this._mapOnly=!!id&&mapOnly;
+      this._detailPage=0;
       if (!this._dialog.open) {
-        this._detailPage=0;
         this._dialog.showModal();
         window.addEventListener?.("resize",this._resizeFleet);
-        this._render(true);
       }
+      this._render(true);
+    }
+
+    _visibleRobots() {
+      return this._selectedRobot?this._robots.filter(r=>r.id===this._selectedRobot):this._robots;
     }
 
     _layoutFleet() {
       if (!this._dialog?.open) return;
-      const w=window.innerWidth||1024,h=window.innerHeight||768,n=this._robots.length;
+      const robots=this._visibleRobots();
+      const w=window.innerWidth||1024,h=window.innerHeight||768,n=robots.length;
       const maxCols=Math.max(1,Math.min(4,Math.floor((w-24)/225)));
       const maxRows=Math.max(1,Math.min(w<580?2:3,Math.floor((h-138)/(h<600?155:205))));
       const preferred=w>=1450||(w>=1200&&h<660)?4:w>=650?2:1;
@@ -376,7 +421,7 @@
       this._detailGrid.style.setProperty("--fleet-cols",String(cols));
       this._detailGrid.style.setProperty("--fleet-rows",String(rows));
       this._robotPageSize=perPage;
-      this._robots.forEach((r,i)=>{
+      robots.forEach((r,i)=>{
         const d=this._details.get(r.id);
         if(d)d.node.hidden=Math.floor(i/perPage)!==this._detailPage;
       });
@@ -397,7 +442,7 @@
       const node = el("div","tile");
       const main = el("button","tile-main");
       main.type = "button";
-      main.addEventListener("click",()=>this._showDialog());
+      main.addEventListener("click",()=>this._showDialog(id));
       const robot = robotImage();
       const info = el("span","tile-info");
       const name = el("div","name");
@@ -426,7 +471,10 @@
       const mapMessage=el("span","meta","Map unavailable");
       img.addEventListener("load",()=>{img.hidden=false;mapMessage.hidden=true;});
       img.addEventListener("error",()=>{img.hidden=true;mapMessage.hidden=false;});
-      map.append(img,mapMessage);
+      const expand=button("Expand map","mdi:fullscreen","map-expand",()=>{
+        this._showDialog(id,this._selectedRobot===id?!this._mapOnly:false);
+      });
+      map.append(img,mapMessage,expand);
       const actions=el("div","detail-actions");
       const play=button("Start","mdi:play","",()=> {
         const r=this._robots.find(x=>x.id===id);
@@ -443,14 +491,19 @@
       const voice=button("Voice & sounds","mdi:account-voice","voice-open",async()=>{
         const r=this._robots.find(x=>x.id===id);
         if(!r)return;
+        if(this._hass?.user?.is_admin!==true) {
+          this._feedback="Voice & sounds requires a Home Assistant administrator account. Sign in as an administrator to manage audio and SSH keys.";
+          this._render(true);
+          return;
+        }
         try {
-          const {openVoiceManager}=await import("/valetudoha/voice-manager.js?v=0.1.8");
+          const {openVoiceManager}=await import("/valetudoha/voice-manager.js?v=0.1.9");
           await openVoiceManager(this.shadowRoot,()=>this._hass,r);
         } catch(e) { this._feedback=e.message||"Could not open voice manager";this._render(true); }
       });
       const options=el("div","detail-options");options.append(fanline,voice);
       node.append(head,map,actions,options);
-      return {node,name,status,battery,map,img,mapMessage,play,stop,dock,locate,options,fanline,fan,voice,lastMap:null};
+      return {node,name,status,battery,map,img,mapMessage,expand,play,stop,dock,locate,options,fanline,fan,voice,lastMap:null};
     }
 
     _setButton(b,text,ico) {
@@ -496,7 +549,7 @@
         const fullName=displayName(r,this._config);
         t.name.textContent=displayName(r,this._config,true);
         t.main.title=fullName;
-        t.main.setAttribute("aria-label","Open fleet: "+fullName);
+        t.main.setAttribute("aria-label","Open "+fullName);
         t.robot.hidden=this._config.show_icon===false;
         const statusParts=[];
         if (this._config.show_status!==false) statusParts.push(label(r.state));
@@ -518,10 +571,11 @@
 
     _syncDetails() {
       if (!this._dialog.open) return;
-      const present=new Set(this._robots.map(r=>r.id));
+      const robots=this._visibleRobots();
+      const present=new Set(robots.map(r=>r.id));
       for (const [id,d] of this._details) if (!present.has(id)) {d.node.remove();this._details.delete(id);}
-      for (let i=0;i<this._robots.length;i++) {
-        const r=this._robots[i];
+      for (let i=0;i<robots.length;i++) {
+        const r=robots[i];
         let d=this._details.get(r.id);
         if (!d) {d=this._makeDetail(r.id);this._details.set(r.id,d);}
         if (this._detailGrid.children[i]!==d.node) this._detailGrid.insertBefore(d.node,this._detailGrid.children[i]||null);
@@ -545,8 +599,10 @@
         d.play.setAttribute("aria-label",(pause?"Pause ":"Start ")+name);
         d.stop.setAttribute("aria-label","Stop "+name);
         d.dock.setAttribute("aria-label","Return "+name+" to dock");
-        d.map.hidden=this._config.show_maps===false;
-        const url=this._config.show_maps===false?null:r.mapUrl;
+        d.map.hidden=!this._selectedRobot&&this._config.show_maps===false;
+        const url=d.map.hidden?null:r.mapUrl;
+        this._setButton(d.expand,this._mapOnly?"Exit full-screen map":"Expand map",this._mapOnly?"mdi:fullscreen-exit":"mdi:fullscreen");
+        d.expand.setAttribute("aria-label",(this._mapOnly?"Exit full-screen map for ":"Expand map for ")+name);
         if (url!==d.lastMap) {
           d.lastMap=url;
           if (url) { d.img.src=url; }
@@ -563,7 +619,11 @@
         }
         d.fan.value=r.fanSpeed;
         d.fan.disabled=!this._can(r,"set_fan_speed");
-        d.voice.hidden=!(r.voiceSupported||r.sshSupported)||this._hass?.user?.is_admin!==true;
+        d.voice.hidden=!(r.voiceSupported||r.sshSupported);
+        const admin=this._hass?.user?.is_admin===true;
+        d.voice.classList.toggle("locked",!admin);
+        this._setButton(d.voice,"Voice & sounds",admin?"mdi:account-voice":"mdi:lock");
+        d.voice.title=admin?"Voice & sounds":"Administrator account required";
         d.voice.disabled=offline.has(r.state);
         d.options.hidden=d.fanline.hidden && d.voice.hidden;
       }
@@ -572,9 +632,10 @@
     _render(force=false) {
       if (!this._config || !this._card) return;
       this._robots=discover(this._hass);
+      if(this._selectedRobot&&!this._robots.some(r=>r.id===this._selectedRobot)){this._selectedRobot=null;this._mapOnly=false;}
       const autoState=this._hass?.states?.[this._config.automation]?.state;
       const signature=JSON.stringify([this._robots,autoState,this._dialog.open,this._config.title,
-        this._config.columns,this._config.show_maps,this._feedback,[...this._busy],this._bulkBusy]);
+        this._config.columns,this._config.show_maps,this._feedback,[...this._busy],this._bulkBusy,this._selectedRobot,this._mapOnly,this._hass?.user?.is_admin]);
       if (!force && signature===this._lastSignature) return;
       this._lastSignature=signature;
       const robots=this._robots;
@@ -592,11 +653,18 @@
       const parts=groups.filter(([count])=>count).map(([count,state])=>count+" "+state);
       const summary=robots.length ? robots.length+" robot"+(robots.length===1?"":"s")+(parts.length?" · "+parts.join(" · "):"") : "No robots";
       this._title.textContent=this._config.title || "Vacuums";
-      this._dialogTitle.textContent=this._title.textContent;
+      const selected=this._robots.find(r=>r.id===this._selectedRobot);
+      this._dialogTitle.textContent=selected?displayName(selected,this._config):this._title.textContent;
+      this._dialog.classList.toggle("single",!!selected);
+      this._dialog.classList.toggle("map-only",this._mapOnly);
+      this._dialog.setAttribute("aria-label",selected?displayName(selected,this._config):"All ValetudoHA vacuums");
+      this._backFleet.hidden=!selected;
+      this._close.setAttribute("aria-label",selected?"Close robot":"Close fleet");
+      this._detailBulk.node.hidden=!!selected;
       this._title.hidden=this._config.show_title===false;
       this._summary.textContent=parts.join(" · ") || "No robots";
       this._summary.hidden=this._config.show_summary===false;
-      this._dialogSummary.textContent=summary;
+      this._dialogSummary.textContent=selected?[label(selected.state),selected.battery===null?null:Math.round(selected.battery)+"%"].filter(Boolean).join(" · "):summary;
       this._empty.hidden=robots.length>0;
       this._dialogEmpty.hidden=robots.length>0;
       this._grid.style.setProperty("--columns",String(this._config.columns));
@@ -605,9 +673,27 @@
       this._syncDetails();
       this._layoutFleet();
       this._syncBulk(this._detailBulk);
+      this._syncPower();
       this._compactFeedback.textContent=this._feedback;
       this._detailFeedback.textContent=this._feedback;
     }
+
+    _powerAction() {
+      return this._robots.some(r=>powerActive(r.state))?this._config.power_off_action:"start";
+    }
+
+    _syncPower() {
+      const action=this._powerAction(),on=action!=="start";
+      this._power.hidden=this._config.show_power===false;
+      this._power.classList.toggle("on",on);
+      this._power.setAttribute("aria-pressed",String(on));
+      const title=on?(action==="stop"?"Stop all active vacuums":"Return all vacuums to dock"):"Start all vacuums";
+      this._power.title=title;
+      this._power.setAttribute("aria-label",title);
+      this._power.disabled=this._bulkBusy||!this._robots.some(r=>this._can(r,action));
+    }
+
+    _togglePower() {return this._runBulk(this._powerAction());}
 
     _toggle(id) {
       const r=this._robots.find(x=>x.id===id);
@@ -773,8 +859,13 @@
         ["show_icon","Robot image"],["show_names","Robot names"],
         ["short_names","Short Roborock names"],["show_status","Status"],
         ["show_battery","Battery percentage"],["show_quick_actions","Start / Dock button"],
+        ["show_power","Fleet power button"],
       ]) this._field(switches,key,labelText,"checkbox");
       display.append(switches);
+      const power=this._field(display,"power_off_action","Power button: switch off","select");
+      for(const [value,title] of [["return_to_base","Return to dock"],["stop","Stop in place"]]){
+        const opt=el("option","",title);opt.value=value;power.append(opt);
+      }
 
       const names=el("section");
       names.append(el("h3","","Robot display names"),
