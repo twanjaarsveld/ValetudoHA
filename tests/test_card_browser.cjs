@@ -1,0 +1,69 @@
+/* Real Chromium smoke test using simulated HA state and service calls. */
+const test=require("node:test");
+const assert=require("node:assert/strict");
+const path=require("node:path");
+const { chromium }=require("playwright");
+
+test("fleet card renders and operates in desktop and phone layouts", async () => {
+  const browser=await chromium.launch({headless:true});
+  try {
+    const page=await browser.newPage({viewport:{width:1000,height:840}});
+    const errors=[];
+    page.on("pageerror",error=>errors.push(error.message));
+    await page.route("https://ha.test/**",async route=>{
+      const url=new URL(route.request().url());
+      if(url.pathname.startsWith("/api/image_proxy/")) {
+        // A tiny valid image to exercise loading and refreshing without HA.
+        await route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="70"><rect width="100" height="70" fill="#627e8e"/><circle cx="35" cy="35" r="10" fill="white"/></svg>'});
+      } else {
+        await route.fulfill({contentType:"text/html",body:`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:8px;font:14px Arial;--primary-text-color:#eee;--secondary-text-color:#bbb;--primary-color:#ef9c23;--card-background-color:#222;--secondary-background-color:#353535;background:#171717;color:#eee}ha-card{display:block;border:1px solid #444;border-radius:16px;background:#222}ha-icon{display:inline-flex;width:18px;height:18px;align-items:center;font-size:12px}ha-icon:before{content:"●"}</style><main style="max-width:480px;margin:auto"></main>`});
+      }
+    });
+    await page.goto("https://ha.test/");
+    await page.addScriptTag({path:path.join(__dirname,"../custom_components/valetudo_local/frontend/valetudoha-card.js")});
+    await page.evaluate(()=>{
+      window.calls=[];
+      window.hass={states:{},entities:{},callService:async(...args)=>window.calls.push(args)};
+      for(let i=1;i<=4;i++) {
+        const name="Roborock S5 "+i;
+        const id="vacuum.s5_"+i;
+        const image="image.s5_"+i+"_map";
+        const state=i===2?"cleaning":i===4?"unavailable":"docked";
+        window.hass.states[id]={state,attributes:{friendly_name:name,status:state,valetudoha:true,valetudoha_battery:100-i*3,valetudoha_map:image}};
+        window.hass.states[image]={state:"2027-01-01T10:00:00+00:00",attributes:{access_token:"test"}};
+      }
+      window.hass.states["vacuum.legacy_mqtt"]={state:"docked",attributes:{friendly_name:"Legacy MQTT"}};
+      window.hass.states["automation.automatic_vacuum_2"]={state:"on"};
+      const card=document.createElement("valetudoha-card");
+      card.setConfig({type:"custom:valetudoha-card",automation:"automation.automatic_vacuum_2"});
+      document.querySelector("main").append(card);
+      card.hass=window.hass;
+      window.fleetCard=card;
+    });
+    const card=page.locator("valetudoha-card");
+    assert.equal(await card.locator(".tile").count(),4);
+    await card.getByRole("button",{name:"Open all vacuum controls"}).click();
+    assert.equal(await card.locator(".robot-detail").count(),4);
+    await card.locator(".robot-detail img").first().waitFor({state:"visible"});
+    const img=card.locator(".robot-detail img").first();
+    const previous=await img.getAttribute("src");
+    await page.evaluate(()=>{
+      window.hass.states["image.s5_1_map"].state="2027-01-01T10:00:03+00:00";
+      window.fleetCard.hass=window.hass;
+    });
+    assert.notEqual(await img.getAttribute("src"),previous);
+    await card.locator("dialog").getByRole("button",{name:"Pause Roborock S5 2",exact:true}).click();
+    let calls=await page.evaluate(()=>window.calls);
+    assert.deepEqual(calls[0],["vacuum","pause",{}, {entity_id:"vacuum.s5_2"}]);
+    await card.locator("dialog").getByRole("button",{name:"Start all",exact:true}).click();
+    calls=await page.evaluate(()=>window.calls);
+    assert.deepEqual(calls.slice(1).map(x=>x[3].entity_id).sort(),["vacuum.s5_1","vacuum.s5_3"]);
+    await page.setViewportSize({width:390,height:844});
+    const layout=await card.locator("dialog").evaluate(node=>({scroll:node.scrollWidth,client:node.clientWidth,visible:node.open}));
+    assert.equal(layout.visible,true);
+    assert.ok(layout.scroll<=layout.client+2,JSON.stringify(layout));
+    await card.getByRole("button",{name:"Close fleet"}).click();
+    assert.equal(await card.locator("dialog").evaluate(node=>node.open),false);
+    assert.deepEqual(errors,[]);
+  } finally { await browser.close(); }
+});

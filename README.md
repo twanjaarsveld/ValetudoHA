@@ -96,6 +96,29 @@ show_state: false
 
 Replace the example entity ID with the actual Map image entity for your robot. No additional dashboard card installation or MQTT is required. The original `custom:valetudo-map-card` expects a specifically named camera entity, so replace that card with the native Picture entity card above. Your existing ValetudoHA Map image entity ID remains unchanged; do not add another integration or camera. Interactive room/zone selection directly on this image is not supported. Real robot testing is still needed.
 
+## ValetudoHA Fleet dashboard card
+
+The integration includes its own **ValetudoHA Fleet** card. It automatically finds all vacuum entities created by ValetudoHA, including devices added later, without hard-coded entity IDs. It includes individual start/stop and return-to-dock controls, fleet-wide start/stop/return, status and battery indicators, an optional automation toggle, and a single popup with all robot maps and controls. No Browser Mod, Button Card, MQTT, or additional frontend repository is needed.
+
+After updating and restarting Home Assistant, reload the dashboard or reopen the mobile app. Add a **Manual** card with:
+
+```yaml
+type: custom:valetudoha-card
+title: Vacuums
+```
+
+You can also select **ValetudoHA Fleet** in the card picker. Optional settings:
+
+```yaml
+type: custom:valetudoha-card
+title: Vacuums
+columns: 2
+show_maps: true
+automation: automation.automatic_vacuum_2
+```
+
+Omit `automation` if you do not have an existing automatic-cleaning automation. The card controls ValetudoHA entities only (not your previous MQTT duplicates). Add each robot in Settings → Devices & services → ValetudoHA; discoveries appear in the card after setup. "Stop" stops cleaning; "Return" sends a robot to its charging dock. The same Map image entity is used in the popup and native picture cards. If automatic resource loading fails, manually add `/valetudoha/valetudoha-card.js?v=0.1.4` as a JavaScript module in Dashboard Resources, then reload the frontend.
+
 ## MQTT migration
 
 This integration is independent of MQTT. Keep MQTT enabled until you confirm the replacement entities, then disable Valetudo MQTT on the robots or remove its old HA entities if you no longer want them. Don't remove any unrelated MQTT devices. Existing MQTT automations may need their entity IDs changed. The new integration uses the separate domain `valetudo_local`.
@@ -114,7 +137,7 @@ API references: the robot's `http://ROBOT_IP/swagger/` documentation, [Valetudo 
 
 ## Tests
 
-`python -m unittest discover -s tests -v` (requires Python 3.12+, aiohttp and Pillow). The test suite uses four simulated HTTP robots to verify identity, names, basic auth, target isolation, attributes, command payloads, subnet validation, map data rendering, live position/path changes, refresh intervals and PNG metadata preservation, and check/download/apply update orchestration. These are not end-to-end Home Assistant or physical robot tests.
+`python -m unittest discover -s tests -v` (requires Python 3.12+, aiohttp and Pillow). The test suite uses four simulated HTTP robots to verify identity, names, basic auth, target isolation, attributes, command payloads, subnet validation, map data rendering, live position/path changes, refresh intervals and PNG metadata preservation, and check/download/apply update orchestration. Run `node --test tests/test_card.cjs` for frontend discovery, map updates, individual and bulk command targeting, and the optional automation toggle. The GitHub CI also includes a simulated HA browser smoke test on desktop and phone widths. These are not end-to-end Home Assistant or physical robot tests.
 
 ## License
 

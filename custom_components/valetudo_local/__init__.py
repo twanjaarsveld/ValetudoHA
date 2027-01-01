@@ -1,4 +1,8 @@
 """Valetudo Local Home Assistant integration."""
+from pathlib import Path
+
+from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_URL, CONF_USERNAME, CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant
@@ -12,6 +16,15 @@ from .api import ApiError, AuthenticationError, Client
 from .coordinator import RobotCoordinator
 
 PLATFORMS = [Platform.VACUUM, Platform.SENSOR, Platform.SELECT, Platform.BINARY_SENSOR, Platform.BUTTON, Platform.UPDATE, Platform.IMAGE]
+
+
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    """Serve the bundled Lovelace card and load it without extra resources."""
+    card = Path(__file__).parent / "frontend" / "valetudoha-card.js"
+    url = "/valetudoha/valetudoha-card.js"
+    await hass.http.async_register_static_paths([StaticPathConfig(url, str(card), False)])
+    add_extra_js_url(hass, f"{url}?v=0.1.4")
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

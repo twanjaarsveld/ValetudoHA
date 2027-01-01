@@ -1,8 +1,9 @@
 """Valetudo vacuum controls."""
 from homeassistant.components.vacuum import StateVacuumEntity, VacuumActivity, VacuumEntityFeature
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 
-from .const import BASIC, FAN, LOCATE, SEGMENTS
+from .const import BASIC, DOMAIN, FAN, LOCATE, SEGMENTS
 from .entity import RobotEntity
 
 
@@ -47,7 +48,12 @@ class ValetudoVacuum(RobotEntity, StateVacuumEntity):
     @property
     def extra_state_attributes(self):
         data = self.coordinator.data
+        registry = er.async_get(self.hass)
+        map_id = registry.async_get_entity_id("image", DOMAIN, f"{self.coordinator.info.system_id}_map")
         return {key: data.get(key) for key in ("status", "status_flag", "battery_flag")} | {
+            "valetudoha": True,
+            "valetudoha_battery": data.get("battery"),
+            "valetudoha_map": map_id,
             "rooms": {str(room["id"]): room.get("name") or f"Room {room['id']}"
                       for room in data.get("segments", [])
                       if isinstance(room, dict) and "id" in room}
