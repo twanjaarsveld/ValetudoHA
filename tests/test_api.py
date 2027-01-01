@@ -22,7 +22,7 @@ from valetudo_local.discovery import adapter_networks, validated_network, scan
 from valetudo_local.updater import Updater, READY, CURRENT, APPLY, DOWNLOADING, IDLE, ERROR, updater_snapshot
 
 
-from valetudo_local.map_image import render_map
+from valetudo_local.map_image import map_refresh_interval, render_map
 from valetudo_local.update_schedule import UpdateCheckSchedule, interval_choice, eligible_for_check
 
 
@@ -55,6 +55,7 @@ class MockRobot:
         self.state = IDLE
         self.actions = []
         self.runner = None
+        self.map_entities = MAP["entities"]
 
     async def serve(self):
         app = web.Application()
@@ -88,7 +89,7 @@ class MockRobot:
                     {"__class": "PresetSelectionStateAttribute", "type": "fan_speed", "value": "medium"},
                 ])
             if p == "robot/state/map":
-                return web.json_response({**MAP, "metaData": {**MAP["metaData"], "robot": self.uid}})
+                return web.json_response({**MAP, "entities": self.map_entities, "metaData": {**MAP["metaData"], "robot": self.uid}})
             if p == "updater/state":
                 state = {"__class": self.state, "busy": False, "metaData": {}}
                 if self.state in (READY, APPLY, DOWNLOADING):
@@ -179,6 +180,27 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(not robot.actions for robot in self.robots))
         with self.assertRaises(ApiError):
             await client.map_data(self.robots[0].uid.lower())
+
+    async def test_live_map_robot_position_and_path_change(self):
+        r = self.robots[2]
+        client = Client(self.session, r.url)
+        first = await client.map_data(r.uid.lower())
+        frame1 = render_map(first)
+        self.assertEqual(frame1, render_map(first))
+        r.map_entities = [
+            {"type": "robot_position", "points": [185, 115]},
+            {"type": "charger_location", "points": [105, 105]},
+            {"type": "path", "points": [100, 100, 150, 110, 185, 115]},
+        ]
+        second = await client.map_data(r.uid.lower())
+        frame2 = render_map(second)
+        self.assertNotEqual(frame1, frame2)
+        im1 = Image.open(io.BytesIO(frame1))
+        im2 = Image.open(io.BytesIO(frame2))
+        self.assertNotEqual(im1.tobytes(), im2.tobytes())
+        self.assertEqual(json.loads(im2.info["ValetudoMap"])["entities"], r.map_entities)
+        self.assertEqual((await Client(self.session, self.robots[0].url).map_data(
+            self.robots[0].uid.lower()))["entities"], MAP["entities"])
 
     async def test_basic_auth(self):
         r = self.robots[0]
@@ -285,6 +307,14 @@ class ScheduleTests(unittest.TestCase):
 
 
 class UtilityTests(unittest.TestCase):
+    def test_live_map_refresh_intervals(self):
+        for status in ("cleaning", "returning", "manual_control", "idle", "paused"):
+            self.assertEqual(map_refresh_interval(status), 3)
+        self.assertEqual(map_refresh_interval("docked"), 10)
+        self.assertEqual(map_refresh_interval("cleaning", online=False), 15)
+        self.assertEqual(map_refresh_interval("cleaning", installing=True), 15)
+        self.assertEqual(map_refresh_interval("cleaning", has_image=False), 15)
+
     def test_map_bounds_and_metadata(self):
         with self.assertRaises(ValueError):
             render_map({**MAP, "size": {"x": 999999, "y": 999999}})

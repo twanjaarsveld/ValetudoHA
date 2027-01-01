@@ -83,7 +83,7 @@ The robot needs Internet access to GitHub for its own update check/download, and
 
 ## Live map (experimental)
 
-The **Map** image entity fetches each robot's Valetudo JSON map over its local API and renders it in Home Assistant. Raw map JSON is embedded in the PNG using the ValetudoMap compressed text field, rather than stored in recorder state attributes. The enabled image entity refreshes about every 30 seconds during cleaning or returning and every two minutes otherwise. Disable the entity if you do not need map polling.
+The **Map** image entity fetches each robot's Valetudo JSON map over its local API and renders it in Home Assistant. Raw map JSON is embedded in the PNG using the ValetudoMap compressed text field, rather than stored in recorder state attributes. The enabled image entity polls independently of the normal status coordinator: approximately every 3 seconds away from the dock (including cleaning, returning and manual control), and every 10 seconds when docked. Unavailable robots are retried more slowly, and requests pause during Valetudo installation. The image timestamp and URL change when new map data arrives, so dashboard cards refresh automatically. Disable the entity if you do not need map polling.
 
 Add a native **Picture entity** card, for example:
 
@@ -94,7 +94,7 @@ show_name: true
 show_state: false
 ```
 
-Replace the example entity ID with the actual Map image entity for your robot. No additional dashboard card or MQTT is required for basic display. Existing third-party cards designed specifically for MQTT camera entities may not accept an image entity. Room/zone interactions that rely on MQTT are not supported by this image. Real robot testing is still needed.
+Replace the example entity ID with the actual Map image entity for your robot. No additional dashboard card installation or MQTT is required. The original `custom:valetudo-map-card` expects a specifically named camera entity, so replace that card with the native Picture entity card above. Your existing ValetudoHA Map image entity ID remains unchanged; do not add another integration or camera. Interactive room/zone selection directly on this image is not supported. Real robot testing is still needed.
 
 ## MQTT migration
 
@@ -114,7 +114,7 @@ API references: the robot's `http://ROBOT_IP/swagger/` documentation, [Valetudo 
 
 ## Tests
 
-`python -m unittest discover -s tests -v` (requires Python 3.12+, aiohttp and Pillow). The test suite uses four simulated HTTP robots to verify identity, names, basic auth, target isolation, attributes, command payloads, subnet validation, map data rendering and PNG metadata preservation, and check/download/apply update orchestration. These are not end-to-end Home Assistant or physical robot tests.
+`python -m unittest discover -s tests -v` (requires Python 3.12+, aiohttp and Pillow). The test suite uses four simulated HTTP robots to verify identity, names, basic auth, target isolation, attributes, command payloads, subnet validation, map data rendering, live position/path changes, refresh intervals and PNG metadata preservation, and check/download/apply update orchestration. These are not end-to-end Home Assistant or physical robot tests.
 
 ## License
 

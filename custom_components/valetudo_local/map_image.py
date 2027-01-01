@@ -12,6 +12,14 @@ MAX_JSON_BYTES = 12 * 1024 * 1024
 PALETTE = ("#6b9eb6", "#7dacc8", "#82bba8", "#b1a6cf", "#caab80", "#82a4c6")
 
 
+
+def map_refresh_interval(status, online=True, installing=False, has_image=True):
+    """Refresh moving/manual robots quickly, with backoff while unavailable."""
+    if not online or installing or not has_image:
+        return 15
+    return 10 if status == "docked" else 3
+
+
 def _number(value):
     return type(value) in (int, float) and math.isfinite(value)
 
