@@ -98,9 +98,9 @@ Replace the example entity ID with the actual Map image entity for your robot. N
 
 ## ValetudoHA Fleet dashboard card
 
-The integration includes its own **ValetudoHA Fleet** card. It automatically finds all vacuum entities created by ValetudoHA, including devices added later, without hard-coded entity IDs. It includes individual start/stop and return-to-dock controls, fleet-wide start/stop/return, status and battery indicators, an optional automation toggle, and a single popup with all robot maps and controls. No Browser Mod, Button Card, MQTT, or additional frontend repository is needed.
+The integration includes its own **ValetudoHA Fleet** card. It automatically finds all vacuum entities created by ValetudoHA, including devices added later, without hard-coded entity IDs. The compact main card uses the bundled white robot image, status and battery indicators, and one smart action per robot: Start when idle or docked, Dock while cleaning or paused. The Fleet popup contains the full individual controls, fleet-wide start/stop/return, optional automation toggle and live maps. No Browser Mod, Button Card, MQTT, or additional frontend repository is needed.
 
-After updating and restarting Home Assistant, reload the dashboard or reopen the mobile app. Search for **ValetudoHA Fleet** in the **Add card** picker. The integration automatically registers the card resource with storage-mode dashboards and upgrades its version without creating a duplicate. Alternatively, add a **Manual** card with:
+After updating and restarting Home Assistant, reload the dashboard or reopen the mobile app. Search for **ValetudoHA Fleet** in the **Add card** picker. The integration automatically registers the card resource with storage-mode dashboards and upgrades its version without creating a duplicate. The built-in visual editor is available when you add or edit the card. Set the card title, columns, display fields (title, fleet summary, robot image, names, status, battery, quick action), map visibility, optional automation, and a display name for each discovered robot. Display names only change this card and its popup, not the underlying Home Assistant entities. New robots still appear automatically. Alternatively, add a **Manual** card with:
 
 ```yaml
 type: custom:valetudoha-card
@@ -113,11 +113,21 @@ Optional settings:
 type: custom:valetudoha-card
 title: Vacuums
 columns: 2
+show_title: true
+show_summary: true
+show_icon: true
+show_names: true
+short_names: true
+show_status: true
+show_battery: true
+show_quick_actions: true
 show_maps: true
+names:
+  vacuum.roborock_s5_1: Kitchen
 automation: automation.automatic_vacuum_2
 ```
 
-Omit `automation` if you do not have an existing automatic-cleaning automation. The card controls ValetudoHA entities only (not your previous MQTT duplicates). Add each robot in Settings → Devices & services → ValetudoHA; discoveries appear in the card after setup. "Stop" stops cleaning; "Return" sends a robot to its charging dock. The same Map image entity is used in the popup and native picture cards. YAML-resource mode uses the global frontend module loader as a fallback; the integration does not edit your YAML. If automatic resource loading fails, manually add `/valetudoha/valetudoha-card.js?v=0.1.5` as a JavaScript module in Dashboard Resources (or YAML resources), then reload the frontend.
+All display switches default to true; set them to false to hide the corresponding information. Robot names can be shortened (e.g. Roborock S5 1 becomes S5 1) on the main card, or individually overridden with `names` using the actual vacuum entity ID. On narrow cards, columns and button labels adapt to the available space. Omit `automation` if you do not have an existing automatic-cleaning automation. The card controls ValetudoHA entities only (not your previous MQTT duplicates). Add each robot in Settings → Devices & services → ValetudoHA; discoveries appear in the card after setup. "Stop" stops cleaning; "Return" sends a robot to its charging dock. The same Map image entity is used in the popup and native picture cards. YAML-resource mode uses the global frontend module loader as a fallback; the integration does not edit your YAML. If automatic resource loading fails, manually add `/valetudoha/valetudoha-card.js?v=0.1.6` as a JavaScript module in Dashboard Resources (or YAML resources), then reload the frontend.
 
 ## MQTT migration
 

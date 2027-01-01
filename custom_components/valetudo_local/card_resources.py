@@ -3,7 +3,8 @@
 from urllib.parse import urlsplit
 
 CARD_PATH = "/valetudoha/valetudoha-card.js"
-CARD_VERSION = "0.1.5"
+ROBOT_ICON_PATH = "/valetudoha/robot.png"
+CARD_VERSION = "0.1.6"
 CARD_URL = f"{CARD_PATH}?v={CARD_VERSION}"
 
 

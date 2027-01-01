@@ -12,7 +12,9 @@ test("fleet card renders and operates in desktop and phone layouts", async () =>
     page.on("pageerror",error=>errors.push(error.message));
     await page.route("https://ha.test/**",async route=>{
       const url=new URL(route.request().url());
-      if(url.pathname.startsWith("/api/image_proxy/")) {
+      if(url.pathname==="/valetudoha/robot.png") {
+        await route.fulfill({path:path.join(__dirname,"../custom_components/valetudo_local/brand/dark_icon.png"),contentType:"image/png"});
+      } else if(url.pathname.startsWith("/api/image_proxy/")) {
         // A tiny valid image to exercise loading and refreshing without HA.
         await route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="70"><rect width="100" height="70" fill="#627e8e"/><circle cx="35" cy="35" r="10" fill="white"/></svg>'});
       } else {
@@ -42,10 +44,20 @@ test("fleet card renders and operates in desktop and phone layouts", async () =>
     });
     const card=page.locator("valetudoha-card");
     assert.equal(await card.locator(".tile").count(),4);
+    assert.equal(await card.locator("ha-card .bulk").count(),0);
+    assert.equal(await card.locator(".tile .quick").count(),4);
+    await page.waitForFunction(()=>[...window.fleetCard.shadowRoot.querySelectorAll(".tile .robot-image")]
+      .every(img=>img.complete && img.naturalWidth===256));
+    await card.getByRole("button",{name:"Start Roborock S5 1",exact:true}).click();
+    await card.getByRole("button",{name:"Dock Roborock S5 2",exact:true}).click();
+    let quickCalls=await page.evaluate(()=>window.calls);
+    assert.deepEqual(quickCalls.map(x=>[x[1],x[3].entity_id]),[
+      ["start","vacuum.s5_1"],["return_to_base","vacuum.s5_2"]]);
+    await page.evaluate(()=>{window.calls.length=0;});
     await card.getByRole("button",{name:"Open all vacuum controls"}).click();
     assert.equal(await card.locator(".robot-detail").count(),4);
-    await card.locator(".robot-detail img").first().waitFor({state:"visible"});
-    const img=card.locator(".robot-detail img").first();
+    await card.locator(".robot-detail .map img").first().waitFor({state:"visible"});
+    const img=card.locator(".robot-detail .map img").first();
     const previous=await img.getAttribute("src");
     await page.evaluate(()=>{
       window.hass.states["image.s5_1_map"].state="2027-01-01T10:00:03+00:00";
@@ -64,6 +76,28 @@ test("fleet card renders and operates in desktop and phone layouts", async () =>
     assert.ok(layout.scroll<=layout.client+2,JSON.stringify(layout));
     await card.getByRole("button",{name:"Close fleet"}).click();
     assert.equal(await card.locator("dialog").evaluate(node=>node.open),false);
+    const compact=await card.locator("ha-card").evaluate(node=>({scroll:node.scrollWidth,client:node.clientWidth}));
+    assert.ok(compact.scroll<=compact.client+2,JSON.stringify(compact));
+    await page.evaluate(()=>{
+      const editor=window.fleetCard.constructor.getConfigElement();
+      editor.setConfig({type:"custom:valetudoha-card",automation:"automation.automatic_vacuum_2"});
+      editor.hass=window.hass;
+      editor.addEventListener("config-changed",event=>window.fleetCard.setConfig(event.detail.config));
+      document.querySelector("main").append(editor);
+    });
+    const editor=page.locator("valetudoha-card-editor");
+    await editor.getByRole("textbox",{name:"Card title",exact:true}).fill("My robots");
+    assert.equal(await card.locator("ha-card h2").textContent(),"My robots");
+    await editor.getByRole("textbox",{name:"Display name for Roborock S5 1",exact:true}).fill("Kitchen");
+    assert.equal(await card.locator(".tile .name").first().textContent(),"Kitchen");
+    await editor.getByRole("checkbox",{name:"Battery percentage",exact:true}).uncheck();
+    assert.equal(await card.locator(".tile .status").first().textContent(),"Docked");
+    await editor.getByRole("checkbox",{name:"Start / Dock button",exact:true}).uncheck();
+    assert.equal(await card.locator(".tile .quick").first().isVisible(),false);
+    await editor.getByRole("checkbox",{name:"Fleet summary",exact:true}).uncheck();
+    assert.equal(await card.locator("ha-card .summary").isVisible(),false);
+    await editor.getByRole("combobox",{name:"Columns",exact:true}).selectOption("1");
+    assert.equal(await card.locator(".tiles").evaluate(el=>el.style.getPropertyValue("--columns")),"1");
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); }
 });

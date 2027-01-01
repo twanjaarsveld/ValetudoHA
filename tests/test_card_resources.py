@@ -49,7 +49,7 @@ class CardResourceTests(unittest.IsolatedAsyncioTestCase):
     async def test_upgrades_old_or_manual_resource_in_place(self):
         unrelated = {"id": "b", "url": "/hacsfiles/button-card/button-card.js", "type": "module"}
         storage = FakeStorage([
-            {"id": "a", "url": "/valetudoha/valetudoha-card.js?v=0.1.4", "type": "module"},
+            {"id": "a", "url": "/valetudoha/valetudoha-card.js?v=0.1.5", "type": "module"},
             unrelated,
         ])
         await async_ensure_card_resource(storage)

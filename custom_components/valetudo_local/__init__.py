@@ -15,7 +15,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
-from .card_resources import CARD_PATH, CARD_URL, async_ensure_card_resource
+from .card_resources import CARD_PATH, CARD_URL, ROBOT_ICON_PATH, async_ensure_card_resource
 
 from .api import ApiError, AuthenticationError, Client
 from .coordinator import RobotCoordinator
@@ -29,10 +29,11 @@ PLATFORMS = [Platform.VACUUM, Platform.SENSOR, Platform.SELECT, Platform.BINARY_
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Serve the bundled Lovelace card and load it without extra resources."""
-    card = Path(__file__).parent / "frontend" / "valetudoha-card.js"
-    await hass.http.async_register_static_paths(
-        [StaticPathConfig(CARD_PATH, str(card), False)]
-    )
+    integration_path = Path(__file__).parent
+    await hass.http.async_register_static_paths([
+        StaticPathConfig(CARD_PATH, str(integration_path / "frontend" / "valetudoha-card.js"), False),
+        StaticPathConfig(ROBOT_ICON_PATH, str(integration_path / "brand" / "dark_icon.png"), True),
+    ])
     # The dashboard loader waits for Lovelace resources before creating cards.
     # This avoids relying solely on global frontend modules in cached apps.
     resources = hass.data[LOVELACE_DATA].resources

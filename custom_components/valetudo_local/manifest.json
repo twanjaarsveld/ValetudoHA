@@ -23,7 +23,7 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/twanjaarsveld/ValetudoHA/issues",
   "requirements": [],
-  "version": "0.1.5",
+  "version": "0.1.6",
   "zeroconf": [
     "_valetudo._tcp.local."
   ]
