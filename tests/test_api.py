@@ -1,0 +1,211 @@
+"""Regression tests against four isolated in-process HTTP robots (no HA required)."""
+import asyncio
+import importlib
+from pathlib import Path
+import sys
+import types
+import unittest
+from unittest.mock import patch
+
+from aiohttp import web, ClientSession, BasicAuth
+
+# Load the API-only modules without importing Home Assistant's entrypoint.
+package = types.ModuleType("valetudo_local")
+package.__path__ = [str(Path(__file__).resolve().parents[1] / "custom_components" / "valetudo_local")]
+sys.modules["valetudo_local"] = package
+
+from valetudo_local.api import ApiError, AuthenticationError, Client, normalize_url, state_values, consumable_values
+from valetudo_local.discovery import adapter_networks, validated_network, scan
+from valetudo_local.updater import Updater, READY, CURRENT, APPLY, DOWNLOADING, IDLE, ERROR, updater_snapshot
+
+
+class MockRobot:
+    def __init__(self, number, auth=False):
+        self.uid = f"TestRobot{number}"
+        self.name = f"Roborock S5 {number}"
+        self.release = "2026.10.0"
+        self.target = "2026.12.0"
+        self.status = "docked"
+        self.battery = 85 + number
+        self.auth = auth
+        self.state = IDLE
+        self.actions = []
+        self.runner = None
+
+    async def serve(self):
+        app = web.Application()
+        app.router.add_route("*", "/api/v2/{path:.*}", self.respond)
+        self.runner = web.AppRunner(app)
+        await self.runner.setup()
+        site = web.TCPSite(self.runner, "127.0.0.1", 0)
+        await site.start()
+        self.url = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"
+        return self
+
+    async def respond(self, request):
+        if self.auth and request.headers.get("Authorization") != BasicAuth("test", "secret").encode():
+            return web.Response(status=401)
+        p = request.match_info["path"]
+        if request.method == "GET":
+            if p == "valetudo":
+                return web.json_response({"systemId": self.uid, "embedded": True})
+            if p == "valetudo/config/customizations":
+                return web.json_response({"friendlyName": self.name})
+            if p == "valetudo/version":
+                return web.json_response({"release": self.release, "commit": "abc"})
+            if p == "robot":
+                return web.json_response({"manufacturer": "Roborock", "modelName": "S5"})
+            if p == "robot/capabilities":
+                return web.json_response(["BasicControlCapability", "FanSpeedControlCapability"])
+            if p == "robot/state/attributes":
+                return web.json_response([
+                    {"__class": "BatteryStateAttribute", "level": self.battery, "flag": "charging"},
+                    {"__class": "StatusStateAttribute", "value": self.status, "flag": "none"},
+                    {"__class": "PresetSelectionStateAttribute", "type": "fan_speed", "value": "medium"},
+                ])
+            if p == "updater/state":
+                state = {"__class": self.state, "busy": False, "metaData": {}}
+                if self.state in (READY, APPLY, DOWNLOADING):
+                    state["version"] = self.target
+                else:
+                    state["currentVersion"] = self.release
+                if self.state == ERROR:
+                    state["message"] = "mock error"
+                return web.json_response(state)
+        if request.method == "PUT":
+            payload = await request.json()
+            self.actions.append((p, payload))
+            if p == "updater":
+                action = payload["action"]
+                if action == "check":
+                    self.state = READY
+                if action == "download":
+                    self.state = APPLY
+                if action == "apply":
+                    self.release = self.target
+                    self.state = CURRENT
+            return web.Response(status=200, text="OK")
+        return web.Response(status=404)
+
+
+class ApiTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.robots = [await MockRobot(i).serve() for i in range(1, 5)]
+        self.session = ClientSession()
+
+    async def asyncTearDown(self):
+        await self.session.close()
+        for robot in self.robots:
+            await robot.runner.cleanup()
+
+    async def test_four_robots_keep_distinct_names_and_ids(self):
+        infos = await asyncio.gather(*(Client(self.session, robot.url).identify() for robot in self.robots))
+        self.assertEqual(len({info.system_id for info in infos}), 4)
+        self.assertEqual([x.name for x in infos], [f"Roborock S5 {x}" for x in range(1, 5)])
+
+    async def test_scan_detects_four_robots_and_ignores_non_valetudo(self):
+        from ipaddress import IPv4Network
+        endpoints = {f"http://192.168.10.{i}": r.url for i, r in enumerate(self.robots, 1)}
+
+        def fake_lan(session, url, timeout):
+            if url not in endpoints:
+                class OtherDevice:
+                    async def identify(self):
+                        raise ApiError("Not a robot")
+                return OtherDevice()
+            return Client(session, endpoints[url], timeout=timeout)
+
+        with patch("valetudo_local.discovery.Client", side_effect=fake_lan):
+            found = await scan(self.session, [IPv4Network("192.168.10.0/29")])
+        self.assertEqual(len(found), 4)
+        self.assertEqual([info.name for url, info in found], [r.name for r in self.robots])
+
+    async def test_control_only_target_robot(self):
+        client = Client(self.session, self.robots[2].url)
+        info = await client.identify()
+        await client.command(info.system_id, "BasicControlCapability", {"action": "home"})
+        self.assertEqual(self.robots[2].actions, [("robot/capabilities/BasicControlCapability", {"action": "home"})])
+        self.assertTrue(all(not r.actions for i, r in enumerate(self.robots) if i != 2))
+
+    async def test_stale_ip_never_sends_command(self):
+        client = Client(self.session, self.robots[1].url)
+        with self.assertRaises(ApiError):
+            await client.command("testrobot1", "BasicControlCapability", {"action": "start"})
+        self.assertEqual(self.robots[1].actions, [])
+
+    async def test_state_parsing(self):
+        data = state_values(await Client(self.session, self.robots[0].url).attributes())
+        self.assertEqual(data["battery"], 86)
+        self.assertEqual(data["status"], "docked")
+        self.assertEqual(data["fan_speed"], "medium")
+        self.assertEqual(consumable_values([{"type":"brush","subType":"main","remaining":{"value":900,"unit":"minutes"}}]),
+                         {"brush_main": {"value":900,"unit":"minutes"}})
+
+    async def test_basic_auth(self):
+        r = self.robots[0]
+        r.auth = True
+        with self.assertRaises(AuthenticationError):
+            await Client(self.session, r.url).identify()
+        self.assertEqual((await Client(self.session, r.url, "test", "secret").identify()).name, r.name)
+
+    async def test_check_and_install_only_selected_robot(self):
+        r = self.robots[1]
+        up = Updater(Client(self.session, r.url), r.uid.lower())
+        state = await up.check()
+        self.assertEqual(state["state"], READY)
+        await up.install(r.target)
+        self.assertEqual(r.release, r.target)
+        self.assertEqual([body["action"] for p,body in r.actions], ["check", "download", "apply"])
+        self.assertTrue(all(not robot.actions for robot in self.robots if robot != r))
+
+    async def test_update_blocked_away_from_dock(self):
+        r = self.robots[3]
+        r.state = READY
+        r.status = "cleaning"
+        up = Updater(Client(self.session, r.url), r.uid.lower())
+        with self.assertRaisesRegex(ApiError, "charging dock"):
+            await up.install(r.target)
+        self.assertEqual(r.actions, [])
+
+    async def test_wrong_version_blocked(self):
+        r = self.robots[0]
+        r.state = READY
+        up = Updater(Client(self.session, r.url), r.uid.lower())
+        with self.assertRaises(ApiError):
+            await up.install("2028.01.0")
+        self.assertEqual(r.actions, [])
+
+    async def test_updater_refuses_replaced_ip(self):
+        r = self.robots[1]
+        up = Updater(Client(self.session, r.url), "testrobot1")
+        with self.assertRaises(ApiError):
+            await up.check()
+        self.assertEqual(r.actions, [])
+
+
+class UtilityTests(unittest.TestCase):
+    def test_normalize(self):
+        self.assertEqual(normalize_url("192.168.1.2:80"), "http://192.168.1.2")
+        self.assertEqual(normalize_url("https://vacuum.local:443/"), "https://vacuum.local")
+        self.assertEqual(normalize_url("fd12::a"), "http://[fd12::a]")
+        for invalid in ("", "ftp://robot.local", "http://a/b", "http://u:p@a", "http://a:0"):
+            with self.assertRaises(ApiError):
+                normalize_url(invalid)
+
+    def test_network_scope(self):
+        adapters = [{"enabled": True, "ipv4": [{"address":"192.168.20.76","network_prefix":16}]},
+                    {"enabled": False, "ipv4": [{"address":"10.0.0.1","network_prefix":24}]}]
+        self.assertEqual([str(x) for x in adapter_networks(adapters)], ["192.168.20.0/24"])
+        for bad in ["8.8.8.0/24", "192.168.0.0/16", "127.0.0.1/32"]:
+            with self.assertRaises(ValueError):
+                validated_network(bad)
+
+    def test_snapshot_no_private_internal_fields(self):
+        result = updater_snapshot({"__class": READY, "version": "2026.12.0",
+                                   "downloadPath": "/tmp/update", "downloadUrl": "secret"})
+        self.assertNotIn("downloadPath", result)
+        self.assertNotIn("downloadUrl", result)
+
+
+if __name__ == "__main__":
+    unittest.main()

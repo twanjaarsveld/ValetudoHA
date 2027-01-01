@@ -1,0 +1,68 @@
+{
+  "title": "ValetudoHA",
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "Add a Valetudo robot",
+        "description": "Robots broadcasting mDNS appear automatically under Discovered in Home Assistant. Alternatively, search your network or enter an address.",
+        "menu_options": {
+          "scan": "Search local network",
+          "manual": "Enter address manually"
+        }
+      },
+      "scan": {
+        "title": "Search local network",
+        "description": "Leave blank to search the enabled Home Assistant IPv4 networks (up to four /24 subnets). Alternatively enter a private IPv4 subnet such as 192.168.20.0/24. This can take up to 45 seconds. Password-protected robots can be added manually or through mDNS.",
+        "data": {
+          "subnet": "IPv4 subnet (optional)"
+        }
+      },
+      "manual": {
+        "title": "Connect to Valetudo",
+        "description": "Enter the robot's local IP address, hostname or HTTP(S) URL. Credentials are only needed if HTTP authentication is enabled.",
+        "data": {
+          "url": "Address",
+          "username": "Username (optional)",
+          "password": "Password (optional)"
+        }
+      },
+      "confirm": {
+        "title": "Valetudo robot discovered",
+        "description": "Add {name} at {url} using its local API?"
+      },
+      "reconfigure": {
+        "title": "Update robot connection",
+        "description": "Enter the address and credentials for the same robot.",
+        "data": {
+          "url": "Address",
+          "username": "Username",
+          "password": "Password"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reauthenticate Valetudo",
+        "description": "Enter the current HTTP credentials for the robot.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach a compatible Valetudo API.",
+      "invalid_auth": "HTTP authentication failed.",
+      "invalid_subnet": "Choose a private IPv4 subnet of /24 or smaller.",
+      "none_found": "No new unauthenticated Valetudo robots were found.",
+      "wrong_robot": "This address belongs to a different robot."
+    },
+    "abort": {
+      "already_configured": "Robot is already configured.",
+      "already_in_progress": "This robot is already being configured.",
+      "cannot_connect": "Could not connect to the robot.",
+      "reconfigure_successful": "Robot connection updated.",
+      "reauth_successful": "Authentication updated.",
+      "scan_complete": "Found {count} new Valetudo robots. Return to Devices & services and add them from the Discovered section."
+    }
+  }
+}
